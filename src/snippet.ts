@@ -4,6 +4,8 @@
 import type { DiagLogLevel } from "@opentelemetry/api";
 import { OPENTELEMETRY_BROWSER_VERSION } from "./shared/constants.js";
 
+declare const DEFAULT_CDN_INTEGRITY: string;
+
 /**
  * Configuration for {@link getSdkLoaderScript}.
  *
@@ -26,7 +28,7 @@ export interface SdkLoaderConfig {
   readonly connectionString: string;
   /** `crossorigin` value applied to the injected script. Defaults to `anonymous`. */
   readonly crossOrigin?: string;
-  /** Subresource Integrity metadata applied to the injected script. */
+  /** Overrides the built-in integrity hash for the default URL, or supplies one for a custom URL. */
   readonly integrity?: string;
   /**
    * Milliseconds to wait before adding the bundle's script element, like the Application
@@ -245,8 +247,7 @@ const optionFields: Record<string, Record<string, FieldKind>> = {
 
 const loadFailure = "OpenTelemetry browser bundle failed to load: ";
 
-const defaultSrc = (): string =>
-  `https://js.monitor.azure.com/next/otel/opentelemetry-browser.${OPENTELEMETRY_BROWSER_VERSION}.min.js`;
+const defaultSrc = `https://js.monitor.azure.com/next/otel/opentelemetry-browser.${OPENTELEMETRY_BROWSER_VERSION}.min.js`;
 
 const inlineJson = (value: unknown): string =>
   JSON.stringify(value).replace(
@@ -305,8 +306,9 @@ const isNonEmptyString = (value: unknown): boolean =>
  * @remarks
  * The generated script exposes initialization as `window.microsoftOpenTelemetry`, a promise that
  * resolves to the distribution lifecycle handle and rejects when the bundle fails to load or
- * initialize. Without `src`, it loads this package version's bundle from the CDN; supply the
- * matching `integrity` value from the release's `integrity.json` to verify it.
+ * initialize. The default CDN URL uses this package version's embedded integrity hash without
+ * fetching a manifest. Other URLs, including major-version aliases, use only caller-supplied
+ * `integrity` metadata.
  *
  * When the loaded bundle exposes `getInstrumentations`, as the package's browser bundles do, the
  * loader passes it `instrumentationOptions`, which by default enables `fetch` and `xhr` alongside
@@ -319,7 +321,7 @@ const isNonEmptyString = (value: unknown): boolean =>
  * @public
  */
 export function getSdkLoaderScript(config: SdkLoaderConfig): string {
-  const src = config?.src === undefined ? defaultSrc() : config.src;
+  const src = config?.src === undefined ? defaultSrc : config.src;
   const optional = "when provided";
   checkField(src, "src", "string");
   check(isNonEmptyString(config?.connectionString), "connectionString", "a non-empty string");
@@ -418,7 +420,7 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     // Fallback rewrites the authority of the canonical URL the browser would request.
     src: cdnFallback ? href : src,
     crossOrigin: config.crossOrigin ?? "anonymous",
-    integrity: config.integrity,
+    integrity: config.integrity ?? (src === defaultSrc ? DEFAULT_CDN_INTEGRITY : undefined),
     cfg: {
       azureMonitor: { ...azureMonitor, connectionString: config.connectionString },
       samplingPercentage,

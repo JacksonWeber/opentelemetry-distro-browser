@@ -9,6 +9,8 @@ export const browserInstances = [
 ] satisfies NonNullable<NonNullable<TestUserConfig["browser"]>["instances"]>;
 
 export default defineConfig({
+  // Source unit tests run before the CDN build. Package and browser integration tests use its hash.
+  define: { DEFAULT_CDN_INTEGRITY: JSON.stringify(`sha384-${"A".repeat(64)}`) },
   resolve: {
     alias: [
       {

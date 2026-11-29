@@ -6,6 +6,8 @@ All notable changes to this package are documented in this file.
 
 ### Fixed
 
+- Verify the default CDN bundle automatically with a build-time integrity hash. Custom loader
+  URLs still use only caller-supplied integrity metadata.
 - Capture startup errors and unhandled rejections when the CDN loader's `errors` instrumentation
   is enabled. Previously only errors raised after initialization were reported.
 - Reject mixed pre-diagnostics and current distribution registry protocols in either initialization

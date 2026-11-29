@@ -279,25 +279,18 @@ async function writeSnippetPage(
   const { version } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8")) as {
     version: string;
   };
-  const integrityJson = JSON.parse(
-    await readFile(
-      resolve(cdnDirectory, `opentelemetry-browser.${version}.integrity.json`),
-      "utf8",
-    ),
-  ) as { ext: Record<string, { file: string; hashes: { sha384: string } }> };
-  const bundle = integrityJson.ext["@min.js"];
   // Exercise the built package artifact, not the TypeScript source.
   const { getSdkLoaderScript } = (await import(
     pathToFileURL(resolve(root, "dist/esm/snippet.js")).href
   )) as typeof import("../../src/snippet.js");
 
   const loader = getSdkLoaderScript({
-    src: `${cdnOrigin}/${scenario === "missing" || scenario === "reported" ? `missing-${bundle.file}` : bundle.file}`,
+    ...(scenario === "missing" || scenario === "reported"
+      ? { src: `${cdnOrigin}/missing-opentelemetry-browser.${version}.min.js` }
+      : {}),
     connectionString:
       "InstrumentationKey=00000000-0000-0000-0000-000000000000;" +
       `IngestionEndpoint=${ingestionEndpoint}`,
-    integrity:
-      scenario === "tampered" ? `sha384-${"A".repeat(64)}` : `sha384-${bundle.hashes.sha384}`,
     ...(scenario === "reported" && { loadDelay: 10, reportLoadFailure: true }),
     ...(scenario === "configured" && {
       instrumentationOptions: { errors: { enabled: true } },
@@ -378,7 +371,7 @@ for (let i = 0; i < 19; i++) {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": [
       "default-src 'none'",
-      `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin}`,
+      `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin} https://js.monitor.azure.com`,
       `connect-src ${new URL(ingestionEndpoint).origin} ${new URL(SDK_STATS_ENDPOINT).origin}`,
     ].join("; "),
   });

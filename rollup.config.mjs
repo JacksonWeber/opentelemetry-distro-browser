@@ -6,6 +6,7 @@ import { minify } from "@swc/core";
 import MagicString from "magic-string";
 import { dts } from "rollup-plugin-dts";
 import { visualizer } from "rollup-plugin-visualizer";
+import { prepareReleaseCdn } from "./scripts/cdn.mjs";
 
 const esmOutput = {
   format: "es",
@@ -231,10 +232,15 @@ export default [
   },
   {
     input: "src/snippet.ts",
-    plugins: [typescript({ tsconfig: "./tsconfig.src.json" })],
+    plugins: [compile()],
     output: {
       ...esmOutput,
       file: "dist/esm/snippet.js",
+      // CDN filenames change the source map comment, so use the manifest for the final bytes.
+      async intro() {
+        const { hashes } = await prepareReleaseCdn();
+        return `const DEFAULT_CDN_INTEGRITY = "sha384-${hashes.sha384}";`;
+      },
     },
   },
   {
