@@ -29,8 +29,9 @@ import { activateCdnAliases, publishCdn, runAzureCli } from "../../scripts/publi
 import { verifyCdn } from "../../scripts/verify-cdn.mjs";
 
 const md5 = (bytes) => createHash("md5").update(bytes).digest("base64");
+const windows = process.platform === "win32";
 
-async function azureCliFixture(t, sideEffectDelay) {
+async function azureCliFixture(t, uploadDelay) {
   const directory = await mkdtemp(resolve(tmpdir(), "otel-azure-cli-test-"));
   const ready = resolve(directory, "ready.json");
   const uploaded = resolve(directory, "uploaded");
@@ -41,7 +42,7 @@ async function azureCliFixture(t, sideEffectDelay) {
     `const fs = require("node:fs");
 fs.writeFileSync(${JSON.stringify(`${ready}.tmp`)}, JSON.stringify({ pid: process.pid }));
 fs.renameSync(${JSON.stringify(`${ready}.tmp`)}, ${JSON.stringify(ready)});
-setTimeout(() => fs.writeFileSync(${JSON.stringify(uploaded)}, "uploaded"), ${sideEffectDelay});
+setTimeout(() => fs.writeFileSync(${JSON.stringify(uploaded)}, "uploaded"), ${windows ? 8_000 : uploadDelay});
 setInterval(() => {}, 1000);
 `,
   );
@@ -50,7 +51,6 @@ setInterval(() => {}, 1000);
     `require("node:child_process").spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: "inherit" });
 `,
   );
-  const windows = process.platform === "win32";
   const executable = resolve(directory, windows ? "az.cmd" : "az");
   await writeFile(
     executable,
@@ -74,9 +74,26 @@ setInterval(() => {}, 1000);
     await rm(directory, { recursive: true, force: true });
   });
   return {
-    uploaded,
-    markStopped() {
-      pid = undefined;
+    async assertStopped() {
+      if (!windows) {
+        await delay(uploadDelay + 200);
+        await assert.rejects(readFile(uploaded), { code: "ENOENT" });
+        pid = undefined;
+        return;
+      }
+      const deadline = performance.now() + 1_000;
+      while (performance.now() < deadline) {
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          pid = undefined;
+          await assert.rejects(readFile(uploaded), { code: "ENOENT" });
+          return;
+        }
+        await delay(10);
+      }
+      assert.fail("Azure CLI descendant survived termination.");
     },
     async waitForWorker() {
       const deadline = performance.now() + 5_000;
@@ -94,6 +111,16 @@ setInterval(() => {}, 1000);
   };
 }
 
+function cliTerminationReason(error) {
+  // taskkill can report a partial failure even when the worker is gone. Keep surfacing that
+  // error in production; the test separately checks that the worker actually terminated.
+  return windows &&
+    error instanceof AggregateError &&
+    /^Unable to stop Azure CLI process tree \(exit \d+\)\.$/.test(error.message)
+    ? error.errors[0]
+    : error;
+}
+
 test(
   "Azure CLI cancellation stops a real non-exec wrapper and its uploading descendant",
   { timeout: 10_000 },
@@ -105,11 +132,12 @@ test(
     await fixture.waitForWorker();
     const start = performance.now();
     controller.abort(cancelled);
-    assert.equal(await result, cancelled);
-    fixture.markStopped();
-    assert.ok(performance.now() - start < 2_000, "inherited pipes must not delay cancellation");
-    await delay(800);
-    await assert.rejects(readFile(fixture.uploaded), { code: "ENOENT" });
+    assert.equal(cliTerminationReason(await result), cancelled);
+    assert.ok(
+      performance.now() - start < (windows ? 5_000 : 2_000),
+      "inherited pipes must not delay cancellation",
+    );
+    await fixture.assertStopped();
   },
 );
 
@@ -121,11 +149,12 @@ test(
     const start = performance.now();
     const result = runAzureCli(["fixture"], { timeoutMs: 2_000 }).catch((error) => error);
     await fixture.waitForWorker();
-    assert.match((await result).message, /Azure CLI timed out after 2000 ms/);
-    fixture.markStopped();
-    assert.ok(performance.now() - start < 3_500, "inherited pipes must not defeat the timeout");
-    await delay(4_200);
-    await assert.rejects(readFile(fixture.uploaded), { code: "ENOENT" });
+    assert.match(cliTerminationReason(await result).message, /Azure CLI timed out after 2000 ms/);
+    assert.ok(
+      performance.now() - start < (windows ? 7_000 : 3_500),
+      "inherited pipes must not defeat the timeout",
+    );
+    await fixture.assertStopped();
   },
 );
 

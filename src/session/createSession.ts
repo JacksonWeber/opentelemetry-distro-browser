@@ -38,10 +38,15 @@ export function createSession(
     "Session storage unavailable; using an in-memory session.",
   ),
   cookies?: MicrosoftOpenTelemetryBrowserCookieManager & {
-    read?: (name: string) => CookieReadResult;
+    read?: (name: string, requireStable?: boolean) => CookieReadResult;
+    cancelPending?: (name: string, value: string) => void;
+    removeIfValue?: (name: string, value: string) => boolean;
   },
   cookieName = "ai_session",
   readLifetimes?: () => { readonly inactivityTimeout: number; readonly maxDuration: number },
+  backupKey = storageKey,
+  // Null opts out of owner validation; undefined defers it until identity-read recovery.
+  readOwner: () => string | null | undefined = () => null,
 ) {
   const inactivityTimeout = lifetimeSeconds(
     options.inactivityTimeout,
@@ -58,6 +63,27 @@ export function createSession(
   let ignoreBackup = false;
   let readFailed = false;
   let restoredFromBackup = false;
+  let sessionOwner: string | null | undefined;
+  let lastCookieValue: string | undefined;
+  let rejectedCookieValue: string | undefined;
+  let cookieWrites = 0;
+  let removingCookie = false;
+  let restoring = false;
+
+  function removeRejectedCookie(clear = true): void {
+    const value = rejectedCookieValue;
+    if (value === undefined || cookieWrites > 0 || removingCookie || restoring) return;
+    removingCookie = true;
+    try {
+      if (cookies?.removeIfValue?.(cookieName, value) && clear && rejectedCookieValue === value) {
+        rejectedCookieValue = undefined;
+      }
+    } catch {
+      // Keep the exact rejected value for a bounded retry on later activity or backup.
+    } finally {
+      removingCookie = false;
+    }
+  }
 
   function expired(session: Session, now: number): boolean {
     const policy = readLifetimes?.() ?? { inactivityTimeout, maxDuration };
@@ -71,14 +97,22 @@ export function createSession(
   }
 
   function serialize(session: Session): string {
-    return JSON.stringify({ ...session, lastActivityTimestamp });
+    return JSON.stringify({
+      ...session,
+      lastActivityTimestamp,
+      ...(readOwner() !== null && typeof sessionOwner === "string"
+        ? { anonymousId: sessionOwner }
+        : {}),
+    });
   }
 
   function save(session: Session, force = false): void {
     // Keep errors synchronous because upstream does not await saves.
-    if (!persist || readFailed) return;
+    if (!persist || readFailed || restoring) return;
+    // A failed identity opt-in must not promote an unvalidated backup to an authoritative cookie.
+    if (restoredFromBackup && readOwner() === undefined) return;
     if (!cookies) {
-      storage?.setItem(storageKey, serialize(session));
+      storage?.setItem(backupKey, serialize(session));
       return;
     }
     const now = Date.now();
@@ -118,18 +152,33 @@ export function createSession(
       // Legacy JSON IDs may not be safe in AI's raw pipe-delimited cookie format.
       // eslint-disable-next-line no-control-regex
       if (/[;|\x00-\x1f\x7f]/.test(session.id)) return;
-      if (
-        cookies.set(
-          cookieName,
-          `${session.id}|${session.startTimestamp}|${lastActivityTimestamp}`,
-          maxAge,
-        )
-      ) {
+      const value = `${session.id}|${session.startTimestamp}|${lastActivityTimestamp}`;
+      const previousValue = lastCookieValue;
+      // A hook can change identity before completing its write. Track it before calling out.
+      lastCookieValue = value;
+      cookieWrites++;
+      let accepted: boolean;
+      try {
+        accepted = cookies.set(cookieName, value, maxAge);
+      } finally {
+        cookieWrites--;
+      }
+      if (rejectedCookieValue === value) {
+        // A nested hook may already have selected and written a newer authoritative session.
+        // Its write must win if the outer hook completed the rejected renewal afterward.
+        if (currentSession && currentSession !== session) save(currentSession, true);
+        return;
+      }
+      if (accepted) {
         lastCookieWrite = now;
         lastCookiePolicy = { ...policy };
+      } else if (lastCookieValue === value) {
+        lastCookieValue = previousValue;
       }
     } catch {
       // Custom managers may throw; persistence must not interrupt telemetry.
+    } finally {
+      removeRejectedCookie();
     }
   }
 
@@ -138,29 +187,39 @@ export function createSession(
     // The upstream store collapses malformed JSON and stored null into an absent key.
     let value: string | null = null;
     if (cookies) {
+      restoring = true;
       try {
+        // A stale hook result must not replace a newer accepted or deferred cookie.
         const result = cookies.read
-          ? cookies.read(cookieName)
+          ? cookies.read(cookieName, true)
           : { success: true as const, value: cookies.get(cookieName) };
         readFailed = !result.success;
         if (!result.success) return null;
         value = result.value || null;
+        // Reject our own invalidated backup renewal, without deleting a newer cookie.
+        if (value !== null && value === rejectedCookieValue) return null;
       } catch {
         readFailed = true;
         return null;
+      } finally {
+        restoring = false;
       }
     }
     const fromBackup = value === null;
     let id: unknown;
     let startTimestamp: unknown;
     let lastActivity: unknown;
+    let backupOwner: unknown;
     if (value === null) {
       if (ignoreBackup) return null;
-      const result = storage?.getItem(storageKey);
+      const result = storage?.getItem(backupKey);
       if (!result?.success || result.value === null) return null;
       try {
         const session: unknown = JSON.parse(result.value);
         if (typeof session === "object" && session !== null) {
+          backupOwner = Object.hasOwn(session, "anonymousId")
+            ? (session as { anonymousId: unknown }).anonymousId
+            : undefined;
           id = "id" in session ? session.id : undefined;
           startTimestamp = "startTimestamp" in session ? session.startTimestamp : undefined;
           lastActivity =
@@ -192,6 +251,18 @@ export function createSession(
       lastActivityTimestamp = lastActivity;
       const restored = { id, startTimestamp };
       if (expired(restored, Date.now())) return null;
+      const owner = readOwner();
+      if (fromBackup) {
+        // A shared user cookie may have been recreated by another app, whose new-user cleanup
+        // cannot clear this suffix's backup. Unresolved reads are not evidence of a mismatch.
+        if (owner === undefined) {
+          readFailed = true;
+          return null;
+        }
+        if (typeof owner === "string" && owner !== backupOwner) return null;
+      }
+      sessionOwner =
+        fromBackup && owner === null && typeof backupOwner === "string" ? backupOwner : owner;
       currentSession = restored;
       restoredFromBackup = fromBackup;
       return restored;
@@ -209,6 +280,7 @@ export function createSession(
       // over unresolved cookies or backups. Later enrichment retries authoritative restoration.
       currentSession = session;
       restoredFromBackup = false;
+      sessionOwner = readOwner();
       lastActivityTimestamp = session.startTimestamp;
       save(session, true);
       return Promise.resolve();
@@ -221,51 +293,107 @@ export function createSession(
       sessionStore: store,
     });
   let manager = createManager();
+  function resetManager(): void {
+    manager.shutdown();
+    manager = createManager();
+  }
+  function discardRestoredSession(): void {
+    if (!restoredFromBackup) return;
+    const value = lastCookieValue;
+    rejectedCookieValue = value ?? rejectedCookieValue;
+    // Invalidate before calling hooks. Nested activity may select a newer session, even if
+    // its persistence fails; no outer cleanup may reset that selection after the hook returns.
+    lastCookieValue = undefined;
+    lastCookieWrite = undefined;
+    currentSession = undefined;
+    restoredFromBackup = false;
+    // The next session read restores the current authoritative cookie, not this backup.
+    readFailed = true;
+    resetManager();
+    if (value !== undefined) {
+      try {
+        cookies?.cancelPending?.(cookieName, value);
+      } catch {
+        // Custom cookie managers must not interrupt identity controls.
+      }
+      // A replay can complete its stale write after this check. Keep the exact rejection
+      // for post-write cleanup or a later backup/activity retry, even if cleanup succeeds now.
+      removeRejectedCookie(false);
+    }
+  }
+  function refreshOwner(): void {
+    const owner = readOwner();
+    if (restoredFromBackup && owner === undefined && lastCookieValue !== undefined) {
+      // An earlier identity-disabled activity may already have renewed this backup. Suspend
+      // that exact renewal too, so reload cannot treat it as an owner-validated cookie.
+      const value = lastCookieValue;
+      rejectedCookieValue = value;
+      lastCookieValue = undefined;
+      lastCookieWrite = undefined;
+      try {
+        cookies?.cancelPending?.(cookieName, value);
+      } catch {
+        // Keep the rejection for a later conditional cleanup if a custom manager fails.
+      }
+      removeRejectedCookie();
+    }
+    if (restoredFromBackup && typeof owner === "string" && owner !== sessionOwner) {
+      ignoreBackup = true;
+      discardRestoredSession();
+    }
+    // Bind previously identity-disabled sessions, but never relabel an already known owner.
+    if (sessionOwner == null) sessionOwner = owner;
+  }
+  function recoverSession(): void {
+    if (!readFailed) return;
+    const restored = restore();
+    if (readFailed) return;
+    currentSession = restored ?? undefined;
+    lastCookieWrite = undefined;
+    resetManager();
+  }
   return {
     start: () => manager.start(),
     shutdown: () => manager.shutdown(),
+    refreshOwner,
+    /** Explicit identity opt-out forgets ownership even when Web Storage is disabled. */
+    clearOwner() {
+      sessionOwner = undefined;
+    },
     /** A missing user cookie must not resurrect the previous user's session backup. */
     discardBackup() {
       ignoreBackup = true;
-      if (restoredFromBackup) {
-        currentSession = undefined;
-        restoredFromBackup = false;
-        manager.shutdown();
-        manager = createManager();
-      }
-      if (persist) storage?.removeItem(storageKey);
+      discardRestoredSession();
+      if (persist) storage?.removeItem(backupKey);
     },
     /** Saves the latest activity to the optional Web Storage backup without creating a session. */
     backup() {
-      if (persist && !readFailed && currentSession) {
-        storage?.setItem(storageKey, serialize(currentSession));
+      if (restoring) return;
+      refreshOwner();
+      removeRejectedCookie();
+      if (persist && !readFailed && currentSession && readOwner() !== undefined) {
+        storage?.setItem(backupKey, serialize(currentSession));
       }
     },
     getSessionId() {
-      if (readFailed) {
-        const restored = restore();
-        if (!readFailed) {
-          currentSession = restored ?? undefined;
-          lastCookieWrite = undefined;
-          manager.shutdown();
-          manager = createManager();
-        }
-      }
+      // Read hooks may emit telemetry. Correlate it without recursively reading or persisting
+      // over the unresolved observation; the outer read still selects authoritative state.
+      if (restoring) return (currentSession ?? manager.getSession()).id;
+      refreshOwner();
+      removeRejectedCookie();
+      recoverSession();
       const session = currentSession ?? manager.getSession();
       const now = Date.now();
       if (expired(session, now)) {
         currentSession = undefined;
-        manager.shutdown();
-        manager = createManager();
-        return manager.getSession().id;
-      }
-      if (now !== lastActivityTimestamp) {
+        resetManager();
+      } else if (cookies || now !== lastActivityTimestamp) {
         lastActivityTimestamp = now;
         save(session);
-      } else if (cookies) {
-        save(session);
       }
-      return session.id;
+      // Persistence hooks can invalidate the restored session and select a newer one.
+      if (!currentSession) recoverSession();
+      return (currentSession ?? manager.getSession()).id;
     },
   };
 }
