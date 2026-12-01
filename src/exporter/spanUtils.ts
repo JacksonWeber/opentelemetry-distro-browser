@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
-import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace";
 import {
   createEnvelope,
   createTags,
@@ -11,6 +11,7 @@ import {
   hrTimeToMilliseconds,
   mapAttributes,
   millisecondsToTimeSpan,
+  serializeAttribute,
   truncateToLength,
 } from "./common.js";
 import {
@@ -61,9 +62,14 @@ function omitCustomFields(envelope: AzureMonitorEnvelope): AzureMonitorEnvelope 
   return { ...envelope, data: { ...envelope.data, baseData } };
 }
 
+function getStatusCode(value: unknown): number {
+  const status = typeof value === "number" ? value : typeof value === "string" ? Number(value) : 0;
+  return Number.isFinite(status) ? status : 0;
+}
+
 export function spanSucceeded(
   span: ReadableSpan,
-  statusCode = Number(span.attributes[HTTP_STATUS_CODE]) || 0,
+  statusCode = getStatusCode(span.attributes[HTTP_STATUS_CODE]),
 ): boolean {
   if (span.status.code !== SpanStatusCode.UNSET) {
     return span.status.code === SpanStatusCode.OK;
@@ -76,9 +82,10 @@ export function spanToEnvelope(
   instrumentationKey: string,
 ): AzureMonitorEnvelope<RequestData | RemoteDependencyData> {
   const spanContext = span.spanContext();
-  const statusCode = Number(span.attributes[HTTP_STATUS_CODE]) || 0;
+  const statusCode = getStatusCode(span.attributes[HTTP_STATUS_CODE]);
   const method = span.attributes[HTTP_METHOD];
-  const url = span.attributes[URL_FULL];
+  const urlAttribute = span.attributes[URL_FULL];
+  const url = typeof urlAttribute === "string" ? urlAttribute : undefined;
   const duration = millisecondsToTimeSpan(hrTimeToMilliseconds(span.duration));
   const customFields = mapAttributes(span.attributes, promotedSpanAttributes, true);
   const sampleRate = getSampleRate(span.attributes);
@@ -99,7 +106,7 @@ export function spanToEnvelope(
       duration,
       success: spanSucceeded(span, statusCode),
       responseCode: String(statusCode),
-      url: url === undefined ? undefined : String(url),
+      url,
       ...customFields,
     };
     return createEnvelope(
@@ -115,7 +122,7 @@ export function spanToEnvelope(
   let dependencyName = span.name;
   if (method && url) {
     try {
-      dependencyName = `${String(method)} ${new URL(String(url)).pathname}`;
+      dependencyName = `${serializeAttribute(method)} ${new URL(url).pathname}`;
     } catch {
       dependencyName = span.name;
     }
@@ -123,7 +130,7 @@ export function spanToEnvelope(
   const serverAddress = span.attributes[SERVER_ADDRESS];
   const serverPort = span.attributes[SERVER_PORT];
   const target = serverAddress
-    ? `${String(serverAddress)}${serverPort ? `:${String(serverPort)}` : ""}`
+    ? `${serializeAttribute(serverAddress)}${serverPort ? `:${serializeAttribute(serverPort)}` : ""}`
     : undefined;
   let dependencyType =
     span.kind === SpanKind.INTERNAL && span.parentSpanContext ? "InProc" : "Dependency";
@@ -136,10 +143,7 @@ export function spanToEnvelope(
     success: spanSucceeded(span, statusCode),
     resultCode: String(statusCode).substring(0, MaxPropertyLengths.TEN_BIT),
     type: dependencyType.substring(0, MaxPropertyLengths.TEN_BIT),
-    data:
-      url === undefined
-        ? undefined
-        : truncateToLength(String(url), MaxPropertyLengths.THIRTEEN_BIT),
+    data: url === undefined ? undefined : truncateToLength(url, MaxPropertyLengths.THIRTEEN_BIT),
     target: target === undefined ? undefined : truncateToLength(target, MaxPropertyLengths.TEN_BIT),
     ...customFields,
   };

@@ -15,7 +15,7 @@ import { createCookieManager } from "./storage/cookieManager.js";
 import { resolveCookieNames } from "./storage/cookieNaming.js";
 import { isNonEmptyString } from "./shared/isNonEmptyString.js";
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
-import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
+import type { SpanProcessor } from "@opentelemetry/sdk-trace";
 import { beginUnloading, endUnloading } from "./exporter/common.js";
 import type { AzureMonitorLogRecordExporter } from "./exporter/log.js";
 import type { AzureMonitorSpanExporter } from "./exporter/trace.js";

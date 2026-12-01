@@ -11,6 +11,7 @@
     ".": {
       "import": {
         "types": "./dist/esm/index.d.ts",
+        "node": "./dist/esm/index.node.js",
         "default": "./dist/esm/index.js"
       },
       "require": {
@@ -99,27 +100,24 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@opentelemetry/api-logs": "0.222.0",
-    "@opentelemetry/browser-instrumentation": "0.8.1",
-    "@opentelemetry/browser-sdk": "0.4.0",
-    "@opentelemetry/core": "2.11.0",
-    "@opentelemetry/exporter-logs-otlp-http": "0.222.0",
-    "@opentelemetry/exporter-trace-otlp-http": "0.222.0",
-    "@opentelemetry/instrumentation": "0.222.0",
-    "@opentelemetry/resources": "2.11.0",
-    "@opentelemetry/sdk-logs": "0.222.0",
-    "@opentelemetry/sdk-trace": "2.11.0",
-    "@opentelemetry/sdk-trace-base": "2.11.0",
-    "@opentelemetry/sdk-trace-web": "2.11.0",
-    "@opentelemetry/semantic-conventions": "1.43.0"
+    "@opentelemetry/browser-instrumentation": "0.12.1",
+    "@opentelemetry/browser-sdk": "0.9.1",
+    "@opentelemetry/core": "3.1.1",
+    "@opentelemetry/exporter-logs-otlp-http": "0.301.2",
+    "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+    "@opentelemetry/instrumentation": "0.301.2",
+    "@opentelemetry/resources": "3.1.1",
+    "@opentelemetry/sdk-logs": "3.1.1",
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "@opentelemetry/semantic-conventions": "1.45.0"
   },
   "peerDependencies": {
-    "@opentelemetry/api": ">=1.9.1 <1.10.0"
+    "@opentelemetry/api": ">=1.10.0 <1.11.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@microsoft/api-extractor": "^7.59.1",
-    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/api": "1.10.0",
     "@rollup/plugin-commonjs": "^29.0.3",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-terser": "^1.0.0",

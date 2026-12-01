@@ -10,7 +10,6 @@ import type { SharedDiagnostics } from "../diagnostics.js";
 
 const distroKey = /* @__PURE__ */ Symbol.for("@microsoft/opentelemetry-browser");
 const apiKey = /* @__PURE__ */ Symbol.for("opentelemetry.js.api.1");
-const logsKey = /* @__PURE__ */ Symbol.for("io.opentelemetry.js.api.logs");
 const ingestionUrlsKey = /* @__PURE__ */ Symbol.for(
   "@microsoft/opentelemetry-browser/sdk-ingestion-urls/1",
 );
@@ -69,7 +68,7 @@ interface SharedRegistry {
   browserPatches?: BrowserPatchState;
   dependencyPatches?: WeakMap<object, Map<PropertyKey, DependencyPatch>>;
   pageVisitSlots?: Map<string, Set<number>>;
-  pending?: { signal: "trace" | "logs"; rollback: () => void }[];
+  pending?: { signal: "trace" | "logs"; rollback: () => void; commit?: () => void }[];
 }
 
 /** Application reservations in slot 0. Slot 1 remains available to older SDK copies. */
@@ -216,11 +215,11 @@ export function getSharedRegistry(): SharedRegistry {
 
 /** Reads raw identities because API getters can hide incompatible registrations. */
 export function getRegisteredGlobal(name: "trace" | "context" | "propagation" | "logs"): unknown {
-  if (name === "logs") return realm[logsKey];
   const registry = realm[apiKey];
-  return typeof registry === "object" && registry !== null
-    ? Reflect.get(registry, name)
-    : undefined;
+  if (typeof registry === "object" && registry !== null) {
+    return Reflect.get(registry, name) as unknown;
+  }
+  return undefined;
 }
 
 export function conflict(code: string, detail: string): never {
@@ -238,15 +237,21 @@ export function reportError(...args: Parameters<typeof diag.error>): void {
 }
 
 /** Pending registrations can be adopted by another instance before startup settles. */
-export function deferGlobalRollback(signal: "trace" | "logs", rollback: () => void): void {
-  (getSharedRegistry().pending ??= []).push({ signal, rollback });
+export function deferGlobalRollback(
+  signal: "trace" | "logs",
+  rollback: () => void,
+  commit?: () => void,
+): void {
+  (getSharedRegistry().pending ??= []).push({ signal, rollback, commit });
 }
 
 export function commitGlobals(traces: boolean, logs: boolean): void {
   const registry = getSharedRegistry();
-  registry.pending = registry.pending?.filter(
-    (entry) => !(entry.signal === "trace" ? traces : logs),
-  );
+  registry.pending = registry.pending?.filter((entry) => {
+    if (!(entry.signal === "trace" ? traces : logs)) return true;
+    entry.commit?.();
+    return false;
+  });
 }
 
 export function rollbackGlobals(): void {

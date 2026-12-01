@@ -10,11 +10,11 @@ import {
   trace,
   type TracerProvider,
 } from "@opentelemetry/api";
-import { logs, type LoggerProvider } from "@opentelemetry/api-logs";
+import { logs, type LoggerProvider } from "@opentelemetry/api";
 import type { LogRecordProcessor, ReadableLogRecord } from "@opentelemetry/sdk-logs";
 import type { Span } from "@opentelemetry/sdk-trace";
-import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace";
+import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { spanToEnvelope } from "../../../src/exporter/spanUtils.js";
 import { EVENT_BROWSER_PAGE_VIEW } from "../../../src/instrumentation/pageView/semconv.js";
@@ -260,7 +260,7 @@ describe("instance telemetry URL redaction", () => {
     };
     const pipeline = await start({
       // Exporting is registered first; the final application hook must still be redacted.
-      spanProcessors: [new SimpleSpanProcessor(exporter), first, last],
+      spanProcessors: [new SimpleSpanProcessor({ exporter }), first, last],
     });
     const span = pipeline.tracer.startSpan("request", {
       kind: SpanKind.CLIENT,
@@ -296,7 +296,7 @@ describe("instance telemetry URL redaction", () => {
     const pipeline = await start(
       {
         spanProcessors: [
-          new SimpleSpanProcessor(exporter),
+          new SimpleSpanProcessor({ exporter }),
           {
             onStart() {},
             onEnding,
@@ -324,6 +324,40 @@ describe("instance telemetry URL redaction", () => {
     expect(exported).toHaveLength(1);
     expect(exported[0].attributes["url.full"]).toBe(value);
     expect(exported[0].attributes["http.url"]).toBe(value);
+  });
+
+  it.each(["fetch", "xhr"])("removes structured %s URLs before export", async (name) => {
+    const exporter = new InMemorySpanExporter();
+    const pipeline = await start(
+      {
+        spanProcessors: [
+          new SimpleSpanProcessor({ exporter }),
+          {
+            onStart() {},
+            onEnding(span) {
+              span.setAttribute("url.full", { url: sensitiveUrl });
+              span.setAttribute("http.url", [sensitiveUrl]);
+            },
+            onEnd() {},
+            async forceFlush() {},
+            async shutdown() {},
+          },
+        ],
+      },
+      `@opentelemetry/browser-instrumentation/${name}`,
+    );
+    pipeline.tracer
+      .startSpan("request", {
+        kind: SpanKind.CLIENT,
+        attributes: { "http.request.method": "GET" },
+      })
+      .end();
+    await pipeline.handle.forceFlush();
+    const spans = exporter.getFinishedSpans();
+    expect(spans).toHaveLength(1);
+    expect(spans[0].attributes).not.toHaveProperty(["url.full"]);
+    expect(spans[0].attributes).not.toHaveProperty(["http.url"]);
+    expect(JSON.stringify(spans[0].attributes)).not.toContain("token=private");
   });
 
   it("does not redact or call application hooks for spans ending after shutdown", async () => {
