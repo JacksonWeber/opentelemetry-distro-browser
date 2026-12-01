@@ -75,12 +75,16 @@ function createInstrumentation(config: InternalPageViewInstrumentationConfig = {
   return { instrumentation, provider };
 }
 
-/** Resolves after the browser has painted and the main thread has gone idle. */
+/** Queues behind the page view's two animation frames and its idle callback or fallback task. */
 async function settle(): Promise<void> {
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        setTimeout(resolve, 50);
+        if (typeof requestIdleCallback === "function" && typeof cancelIdleCallback === "function") {
+          requestIdleCallback(() => resolve(), { timeout: BROWSER_ASYNC_TIMEOUT_MS });
+        } else {
+          setTimeout(resolve, 0);
+        }
       });
     });
   });
@@ -588,7 +592,7 @@ describe("PageViewInstrumentation", () => {
         });
         provider.records.length = 0;
         if (delayedIdle) {
-          // Reproduce idle delivery after settle()'s fixed 50 ms delay.
+          // Model a busy browser that defers idle work after paint.
           vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) =>
             window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 50 }), 150),
           );
@@ -633,7 +637,6 @@ describe("PageViewInstrumentation", () => {
         const hashUrl = location.href;
         provider.records.length = 0;
         if (delayedIdle) {
-          // An idle callback may arrive after settle()'s fixed 50 ms delay on a busy browser.
           vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) =>
             window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 50 }), 150),
           );
@@ -933,7 +936,6 @@ describe("PageViewInstrumentation", () => {
       provider.records.length = 0;
 
       history.pushState(null, "", "/secure?token=supersecret&visible=true");
-      // Idle callbacks can run later than settle()'s fixed post-frame delay on busy runners.
       await vi.waitFor(() => expect(provider.records).toHaveLength(1), {
         timeout: BROWSER_ASYNC_TIMEOUT_MS,
       });
@@ -1234,7 +1236,6 @@ describe("PageViewInstrumentation", () => {
       async (delayedIdle) => {
         const { instrumentation, provider } = createInstrumentation();
         if (delayedIdle) {
-          // Idle delivery can outlast settle()'s fixed delay without changing duration semantics.
           vi.stubGlobal("requestIdleCallback", (callback: IdleRequestCallback) =>
             window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 50 }), 150),
           );
