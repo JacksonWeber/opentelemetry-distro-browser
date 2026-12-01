@@ -5,10 +5,10 @@ import {
   SpanKind,
   type Attributes,
   type ContextManager,
+  type LoggerProvider as LoggerProviderApi,
   type TextMapPropagator,
   type TracerProvider as TracerProviderApi,
 } from "@opentelemetry/api";
-import type { LoggerProvider as LoggerProviderApi } from "@opentelemetry/api-logs";
 import {
   CompositePropagator,
   W3CBaggagePropagator,
@@ -16,10 +16,14 @@ import {
 } from "@opentelemetry/core";
 import { defaultResource, resourceFromAttributes } from "@opentelemetry/resources";
 import { LoggerProvider, type LogRecordProcessor } from "@opentelemetry/sdk-logs";
-import type { Sampler } from "@opentelemetry/sdk-trace-base";
-import { TracerProvider, type SpanProcessor } from "@opentelemetry/sdk-trace";
-import { StackContextManager } from "@opentelemetry/sdk-trace-web";
+import {
+  StackContextManager,
+  TracerProvider,
+  type Sampler,
+  type SpanProcessor,
+} from "@opentelemetry/sdk-trace";
 import { redactUrl } from "../shared/urlRedaction.js";
+import { NODE_API_BRIDGE_ENABLED, loadAlternateApi } from "../shared/buildFeatures.js";
 import { acquireDiagnostics } from "../diagnostics.js";
 import { addInstance, noopLoggerProvider, noopTracerProvider } from "./instanceRouter.js";
 import {
@@ -105,6 +109,11 @@ export async function startTelemetryInstance(
   };
   try {
     diagnostics = options.diagnostics ?? (await acquireDiagnostics());
+    const alternateApi =
+      NODE_API_BRIDGE_ENABLED &&
+      (options.spanProcessors.length || options.logRecordProcessors.length)
+        ? await loadAlternateApi()
+        : undefined;
     const resource = defaultResource().merge(resourceFromAttributes(options.resourceAttributes));
     if (options.spanProcessors.length) {
       const spanProcessors = options.spanProcessors.map((processor): SpanProcessor => ({
@@ -121,7 +130,7 @@ export async function startTelemetryInstance(
         shutdown: shutdownProcessor,
       }));
       if (parameters) {
-        // SDK 2.11 runs all onEnding hooks before any onEnd, while setters still work.
+        // SDK 3 runs all onEnding hooks before any onEnd, while setters still work.
         // Keep redaction last so it also sanitizes attributes added by application hooks.
         spanProcessors.push({
           onStart() {},
@@ -138,7 +147,11 @@ export async function startTelemetryInstance(
             }
             for (const name of ["url.full", "http.url"]) {
               const url = span.attributes[name];
-              if (typeof url !== "string" || !url.trim()) continue;
+              if (typeof url !== "string") {
+                delete span.attributes[name];
+                continue;
+              }
+              if (!url.trim()) continue;
               try {
                 span.setAttribute(name, redactUrl(url, parameters));
               } catch {
@@ -208,7 +221,7 @@ export async function startTelemetryInstance(
       );
     }
     removeCorrelation = options.correlation && addPageCorrelation(options.correlation);
-    removeInstance = addInstance({ tracerProvider, loggerProvider });
+    removeInstance = addInstance({ tracerProvider, loggerProvider }, alternateApi);
   } catch (error) {
     stopped = true;
     removeCorrelation?.();

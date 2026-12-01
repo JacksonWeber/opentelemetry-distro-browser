@@ -5,8 +5,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { context, diag, propagation, SpanKind, trace } from "@opentelemetry/api";
-import { logs } from "@opentelemetry/api-logs";
+import * as mainApi from "@opentelemetry/api";
 import { startBrowserSdk } from "@opentelemetry/browser-sdk";
 import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -20,7 +19,7 @@ import {
   BatchSpanProcessor,
   InMemorySpanExporter,
   SimpleSpanProcessor,
-} from "@opentelemetry/sdk-trace-base";
+} from "@opentelemetry/sdk-trace";
 import commonjs from "@rollup/plugin-commonjs";
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import { parse as parseScript } from "acorn";
@@ -32,7 +31,8 @@ const root = new URL("../../", import.meta.url);
 const pkg = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
 const require = createRequire(import.meta.url);
 const esmBundle = "dist/esm/index";
-const sharedApiPackages = ["@opentelemetry/api", "@opentelemetry/api-logs"];
+const sharedApiPackages = ["@opentelemetry/api"];
+const { context, diag, logs, propagation, SpanKind, trace } = mainApi;
 
 function findUndeclaredRequireCalls(code) {
   const source = ts.createSourceFile("bundle.js", code, ts.ScriptTarget.Latest, true);
@@ -90,6 +90,47 @@ test("the package is configured for a public beta release", () => {
   });
 });
 
+test("the package targets the SDK3 dependency set", () => {
+  assert.equal(pkg.peerDependencies["@opentelemetry/api"], ">=1.10.0 <1.11.0");
+  assert.equal(pkg.devDependencies["@opentelemetry/api"], "1.10.0");
+  assert.deepEqual(
+    Object.fromEntries(
+      [
+        "@opentelemetry/browser-instrumentation",
+        "@opentelemetry/browser-sdk",
+        "@opentelemetry/core",
+        "@opentelemetry/exporter-logs-otlp-http",
+        "@opentelemetry/exporter-trace-otlp-http",
+        "@opentelemetry/instrumentation",
+        "@opentelemetry/resources",
+        "@opentelemetry/sdk-logs",
+        "@opentelemetry/sdk-trace",
+        "@opentelemetry/semantic-conventions",
+      ].map((name) => [name, pkg.dependencies[name]]),
+    ),
+    {
+      "@opentelemetry/browser-instrumentation": "0.12.1",
+      "@opentelemetry/browser-sdk": "0.9.1",
+      "@opentelemetry/core": "3.1.1",
+      "@opentelemetry/exporter-logs-otlp-http": "0.301.2",
+      "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
+      "@opentelemetry/instrumentation": "0.301.2",
+      "@opentelemetry/resources": "3.1.1",
+      "@opentelemetry/sdk-logs": "3.1.1",
+      "@opentelemetry/sdk-trace": "3.1.1",
+      "@opentelemetry/semantic-conventions": "1.45.0",
+    },
+  );
+  for (const removed of [
+    "@opentelemetry/api-logs",
+    "@opentelemetry/browser-api",
+    "@opentelemetry/sdk-trace-base",
+    "@opentelemetry/sdk-trace-web",
+  ]) {
+    assert.equal(Object.hasOwn(pkg.dependencies, removed), false);
+  }
+});
+
 async function bundleConsumer(source, external = []) {
   const input = "\0consumer";
   const bundle = await rollup({
@@ -140,6 +181,7 @@ test("the package exposes ESM and CommonJS entry points", () => {
     ".": {
       import: {
         types: "./dist/esm/index.d.ts",
+        node: "./dist/esm/index.node.js",
         default: "./dist/esm/index.js",
       },
       require: {
@@ -216,6 +258,9 @@ test("click analytics exposes a type-only capture interface and matching factory
     }
     const clicks = await instrumentations.createClickAnalyticsInstrumentation();
     assert.equal(clicks.getConfig().enabled, false);
+    assert.equal(typeof clicks.setLoggerProvider, "function");
+    assert.equal(typeof clicks.setConfig, "function");
+    assert.equal(clicks.enable.length, 0);
     assert.equal(typeof clicks.capturePageAction, "function");
     assert.equal(typeof clicks.trackPageAction, "function");
     const selected = await instrumentations.getInstrumentations({
@@ -325,6 +370,8 @@ test("the build produces ESM, CommonJS, UMD, and IIFE artifacts", async () => {
     "index.js.map",
     "index.min.js",
     "index.min.js.map",
+    "index.node.js",
+    "index.node.js.map",
     "instrumentations.d.ts",
     "instrumentations.js",
     "instrumentations.js.map",
@@ -467,13 +514,25 @@ test("browser bundles use only ES2022 built-ins apart from documented exceptions
   }
 });
 
-async function exerciseNpmPackage(distro) {
+function disableApi(api) {
+  api.trace.disable();
+  api.logs.disable();
+  api.propagation.disable();
+  api.context.disable();
+  api.diag.disable();
+}
+
+async function exerciseNpmPackage(distro, applicationApi = mainApi) {
+  const commonJsApi = require("@opentelemetry/api");
+  // Both entry points can attach the other API flavor's early proxies during startup.
+  disableApi(mainApi);
+  disableApi(commonJsApi);
   const spans = new InMemorySpanExporter();
   const records = new InMemoryLogRecordExporter();
-  const tracer = trace.getTracer("package-consumer");
-  const logger = logs.getLogger("package-consumer");
+  const tracer = applicationApi.trace.getTracer("package-consumer");
+  const logger = applicationApi.logs.getLogger("package-consumer");
   const options = {
-    spanProcessors: [new SimpleSpanProcessor(spans)],
+    spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
     logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })],
   };
   const telemetry = await distro.useMicrosoftOpenTelemetry(options);
@@ -488,11 +547,8 @@ async function exerciseNpmPackage(distro) {
     try {
       await telemetry.shutdown();
     } finally {
-      trace.disable();
-      logs.disable();
-      propagation.disable();
-      context.disable();
-      diag.disable();
+      disableApi(mainApi);
+      disableApi(commonJsApi);
     }
   }
 }
@@ -555,8 +611,10 @@ test("standard OTLP processors export alongside other processors", async (t) => 
   const endpoint = `http://127.0.0.1:${server.address().port}`;
   const headers = Object.freeze({ "x-tenant": "checkout" });
   const spanProcessors = Object.freeze([
-    new SimpleSpanProcessor(spans),
-    new BatchSpanProcessor(new OTLPTraceExporter({ url: `${endpoint}/v1/traces`, headers })),
+    new SimpleSpanProcessor({ exporter: spans }),
+    new BatchSpanProcessor({
+      exporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces`, headers }),
+    }),
   ]);
   const logRecordProcessors = Object.freeze([
     new SimpleLogRecordProcessor({ exporter: records }),
@@ -620,10 +678,12 @@ test("the built package redacts only upstream fetch/XHR URLs before OTLP export"
   const spans = new InMemorySpanExporter();
   const telemetry = await distro.useMicrosoftOpenTelemetry({
     spanProcessors: [
-      new SimpleSpanProcessor(spans),
-      new BatchSpanProcessor(
-        new OTLPTraceExporter({ url: `http://127.0.0.1:${server.address().port}/v1/traces` }),
-      ),
+      new SimpleSpanProcessor({ exporter: spans }),
+      new BatchSpanProcessor({
+        exporter: new OTLPTraceExporter({
+          url: `http://127.0.0.1:${server.address().port}/v1/traces`,
+        }),
+      }),
     ],
   });
   const sensitiveUrl = "https://user:secret@example.test/app.js?token=private";
@@ -674,10 +734,10 @@ test("the built package redacts only upstream fetch/XHR URLs before OTLP export"
 test("ESM and CommonJS clear dependency URLs that cannot be redacted without a browser base", async () => {
   assert.equal(typeof document, "undefined");
   assert.equal(typeof location, "undefined");
-  for (const distro of [
-    await import(pkg.name),
-    await import(new URL("dist/esm/index.min.js", root).href),
-    require(pkg.name),
+  for (const [distro, api] of [
+    [await import(pkg.name), mainApi],
+    [await import(new URL("dist/esm/index.min.js", root).href), mainApi],
+    [require(pkg.name), require("@opentelemetry/api")],
   ]) {
     const exporter = new InMemorySpanExporter();
     const telemetry = await distro.useMicrosoftOpenTelemetry({
@@ -685,7 +745,7 @@ test("ESM and CommonJS clear dependency URLs that cannot be redacted without a b
       session: { enabled: false },
       userContext: { enabled: false },
       instrumentations: [],
-      spanProcessors: [new SimpleSpanProcessor(exporter)],
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
     });
     try {
       for (const name of ["fetch", "xhr"]) {
@@ -700,7 +760,7 @@ test("ESM and CommonJS clear dependency URLs that cannot be redacted without a b
           ["", ""],
           [" \t ", " \t "],
         ]) {
-          trace
+          api.trace
             .getTracer(`@opentelemetry/browser-instrumentation/${name}`)
             .startSpan("request", {
               kind: SpanKind.CLIENT,
@@ -714,11 +774,8 @@ test("ESM and CommonJS clear dependency URLs that cannot be redacted without a b
       }
     } finally {
       await telemetry.shutdown();
-      trace.disable();
-      logs.disable();
-      propagation.disable();
-      context.disable();
-      diag.disable();
+      disableApi(api);
+      disableApi(api === mainApi ? require("@opentelemetry/api") : mainApi);
     }
   }
 });
@@ -818,7 +875,7 @@ test("detector-only imports do not retain telemetry SDKs or exporters", async ()
   }
 });
 
-test("the minified artifact keeps both API packages external", async () => {
+test("the minified artifact keeps the API package external", async () => {
   const bundle = await rollup({
     input: fileURLToPath(new URL(`${esmBundle}.min.js`, root)),
     external: sharedApiPackages,
@@ -831,9 +888,7 @@ test("the minified artifact keeps both API packages external", async () => {
     assert.deepEqual(output[0].imports.sort(), sharedApiPackages);
     const map = JSON.parse(await readFile(new URL(`${esmBundle}.min.js.map`, root), "utf8"));
     assert.ok(
-      map.sources.every(
-        (source) => !/\/@opentelemetry\/api(?:-logs)?\//.test(source.replaceAll("\\", "/")),
-      ),
+      map.sources.every((source) => !/\/@opentelemetry\/api\//.test(source.replaceAll("\\", "/"))),
       "API implementations must not be embedded in the minified SDK bundle",
     );
   } finally {
@@ -844,8 +899,76 @@ test("the minified artifact keeps both API packages external", async () => {
 test("the CommonJS initializer configures both traces and logs", async () => {
   const distro = require(pkg.name);
   assert.equal(distro.OPENTELEMETRY_BROWSER_VERSION, pkg.version);
-  await exerciseNpmPackage(distro);
+  const api = require("@opentelemetry/api");
+  await exerciseNpmPackage(distro, api);
 });
+
+test("the CommonJS initializer activates ESM API handles acquired before startup", async () => {
+  await exerciseNpmPackage(require(pkg.name));
+});
+
+test("the ESM initializer activates CommonJS API handles acquired before startup", async () => {
+  await exerciseNpmPackage(await import(pkg.name), require("@opentelemetry/api"));
+});
+
+for (const format of ["CommonJS", "ESM"]) {
+  test(`failed ${format} startup leaves the other format's early handles available for retry`, async () => {
+    const cjs = require(pkg.name);
+    const esm = await import(pkg.name);
+    const api = require("@opentelemetry/api");
+    const [initial, retry, applicationApi] =
+      format === "CommonJS" ? [cjs, esm, mainApi] : [esm, cjs, api];
+    const failure = new Error("instrumentation startup failed");
+    const spans = new InMemorySpanExporter();
+    const records = new InMemoryLogRecordExporter();
+    const options = {
+      spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
+      logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: records })],
+    };
+    const tracer = applicationApi.trace.getTracer("early");
+    const logger = applicationApi.logs.getLogger("early");
+    let telemetry;
+    try {
+      await assert.rejects(
+        initial.useMicrosoftOpenTelemetry({
+          ...options,
+          instrumentations: [
+            {
+              setTracerProvider() {},
+              getConfig: () => ({ enabled: false }),
+              enable() {
+                throw failure;
+              },
+              disable() {},
+            },
+          ],
+        }),
+        failure,
+      );
+      // A provisional delegate would cache a no-op on these early handles before retry.
+      tracer.startSpan("before retry").end();
+      logger.emit({ eventName: "before retry" });
+      const retrySpans = new InMemorySpanExporter();
+      const retryRecords = new InMemoryLogRecordExporter();
+      telemetry = await retry.useMicrosoftOpenTelemetry({
+        spanProcessors: [new SimpleSpanProcessor({ exporter: retrySpans })],
+        logRecordProcessors: [new SimpleLogRecordProcessor({ exporter: retryRecords })],
+      });
+      tracer.startSpan("retried").end();
+      logger.emit({ eventName: "retried" });
+      await telemetry.forceFlush();
+      assert.equal(retrySpans.getFinishedSpans()[0]?.name, "retried");
+      assert.equal(retryRecords.getFinishedLogRecords()[0]?.eventName, "retried");
+    } finally {
+      try {
+        await telemetry?.shutdown();
+      } finally {
+        disableApi(mainApi);
+        disableApi(api);
+      }
+    }
+  });
+}
 
 test("the CommonJS instrumentations subpath constructs selected instrumentations", async () => {
   const { getInstrumentations } = require(`${pkg.name}/instrumentations`);
@@ -875,9 +998,12 @@ test("version-only and bare imports can tree-shake all SDKs", async () => {
 });
 
 test("the root entry ships the combined initializer's declarations", async () => {
-  const declaration = await readFile(new URL(pkg.exports["."].import.types, root), "utf8");
-  for (const name of ["OPENTELEMETRY_BROWSER_VERSION", "useMicrosoftOpenTelemetry"])
-    assert.match(declaration, new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`));
+  for (const declarationPath of [pkg.exports["."].import.types, pkg.exports["."].require.types]) {
+    const declaration = await readFile(new URL(declarationPath, root), "utf8");
+    for (const name of ["OPENTELEMETRY_BROWSER_VERSION", "useMicrosoftOpenTelemetry"])
+      assert.match(declaration, new RegExp(`export\\s*\\{[^}]*\\b${name}\\b`));
+    assert.doesNotMatch(declaration, /@opentelemetry\/(?:api-logs|sdk-trace-base|sdk-trace-web)/);
+  }
 });
 
 test("the package metadata remains exported", () => {

@@ -56,7 +56,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["test/build/fixtures/*.{cjs,cts}"],
+    files: ["test/build/fixtures/*.{cjs,cts}", "test/integration/fixtures/*.cjs"],
     languageOptions: {
       globals: globals.node,
     },

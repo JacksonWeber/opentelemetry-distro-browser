@@ -15,23 +15,6 @@ const esmOutput = {
 const externalOpenTelemetry = (id) => id.startsWith("@opentelemetry/");
 const compile = () => typescript({ tsconfig: "./tsconfig.src.json" });
 
-const unsafeIdleCallbackCheck = 'typeof window.requestIdleCallback === "function"';
-// Upstream resource timing reads `window` when its module is evaluated, which throws in a worker.
-// The global bundles inline supported instrumentations, so guard the check until upstream does.
-const workerSafeIdleCallback = {
-  name: "worker-safe-idle-callback",
-  transform(code, id) {
-    if (!/[\\/]@opentelemetry[\\/]browser-instrumentation[\\/].*idle-callback-shim\.js$/.test(id)) {
-      return null;
-    }
-    const index = code.indexOf(unsafeIdleCallbackCheck);
-    if (index === -1) {
-      this.error(`${id} no longer contains the guarded requestIdleCallback check.`);
-    }
-    const source = new MagicString(code).appendLeft(index, 'typeof window !== "undefined" && ');
-    return { code: source.toString(), map: source.generateMap({ hires: true }) };
-  },
-};
 const cdnFeatures = {
   name: "cdn-features",
   transform(code, id) {
@@ -46,12 +29,37 @@ const cdnFeatures = {
     return { code: source.toString(), map: source.generateMap({ hires: true }) };
   },
 };
-const bundleForBrowser = () => [
-  nodeResolve({ browser: true }),
-  workerSafeIdleCallback,
-  commonjs(),
-  compile(),
-];
+const bundleForBrowser = () => [nodeResolve({ browser: true }), commonjs(), compile()];
+
+const nodeApiBridge = (loader) => ({
+  name: "node-api-bridge",
+  transform(code, id) {
+    if (!/[\\/]src[\\/]shared[\\/]buildFeatures\.ts$/.test(id)) return null;
+    const source = new MagicString(code);
+    const replace = (original, replacement) => {
+      const start = code.indexOf(original);
+      if (start === -1) this.error("Node API bridge declaration was not found.");
+      source.overwrite(start, start + original.length, replacement);
+    };
+    replace("NODE_API_BRIDGE_ENABLED = false", "NODE_API_BRIDGE_ENABLED = true");
+    replace(
+      "export const loadAlternateApi = () => undefined;",
+      `export const loadAlternateApi = () => {
+        if (typeof process === "undefined" || !process.versions?.node) return;
+        ${loader}
+      };`,
+    );
+    return { code: source.toString(), map: source.generateMap({ hires: true }) };
+  },
+});
+
+const esmApiBridge = nodeApiBridge(
+  'return process.getBuiltinModule("module").createRequire(import.meta.url)("@opentelemetry/api");',
+);
+const commonJsApiBridge = nodeApiBridge(
+  // A nonliteral specifier avoids a browser split point for this Node-only import.
+  'const api = "@opentelemetry/api"; return import(api);',
+);
 
 /**
  * Instrumentation members that the distro reads or replaces by name on
@@ -59,12 +67,14 @@ const bundleForBrowser = () => [
  */
 const crossBundleProperties = [
   "_active",
+  "_config",
   "_isEnabled",
   "_isFetchPatched",
   "_isHistoryPatched",
   "_isPatched",
   "_isXhrPatched",
   "_onErrorHandler",
+  "_state",
   "_unwrap",
   "_wrap",
   "_xhrSpanMap",
@@ -144,6 +154,15 @@ export default [
     },
   },
   {
+    input: "src/index.ts",
+    external: externalOpenTelemetry,
+    plugins: [esmApiBridge, compile()],
+    output: {
+      ...esmOutput,
+      file: "dist/esm/index.node.js",
+    },
+  },
+  {
     // A separate entry point, so an application that never configures instrumentations does not
     // pay for them. Its on-demand imports stay external here, leaving the consumer's bundler to
     // split out the instrumentations they enable.
@@ -160,7 +179,7 @@ export default [
   {
     input: "src/index.ts",
     external: externalOpenTelemetry,
-    plugins: [compile()],
+    plugins: [commonJsApiBridge, compile()],
     output: {
       file: "dist/commonjs/index.cjs",
       format: "cjs",
@@ -184,7 +203,7 @@ export default [
   {
     input: "src/index.ts",
     // Retain the application's API singletons, including pre-initialization handles.
-    external: ["@opentelemetry/api", "@opentelemetry/api-logs"],
+    external: ["@opentelemetry/api"],
     plugins: bundleForBrowser(),
     output: {
       ...esmOutput,

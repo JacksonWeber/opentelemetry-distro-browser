@@ -27,6 +27,39 @@ and point to the same files selected by the explicit `require` and `import` cond
 OpenTelemetry packages, so they target bundlers and Node.js versions with `require(esm)` support;
 CommonJS test runners such as Jest must transform those dependencies.
 
+## Mixing ESM and CommonJS in browser bundles
+
+OpenTelemetry API 1.10 ships separate ESM and CommonJS builds. If a browser bundle includes both,
+tracers and loggers acquired from one build before the SDK starts through the other can remain
+no-ops. Browser builds of this distro do not load a second copy of the API to connect those handles.
+
+If the app or one of its dependencies uses CommonJS, configure the browser bundler to resolve
+both `require("@opentelemetry/api")` and `import` from `@opentelemetry/api` to the same ESM module.
+Deduplicating package versions alone does not merge the two entry points. For Rollup, put this
+plugin before `@rollup/plugin-node-resolve` and use `@rollup/plugin-commonjs` to transform the
+CommonJS callers:
+
+```js
+const shareOpenTelemetryApi = {
+  name: "share-opentelemetry-api",
+  resolveId(source, importer, options) {
+    const nodeResolveOptions = options.custom?.["node-resolve"];
+    if (source === "@opentelemetry/api" && nodeResolveOptions?.isRequire) {
+      return this.resolve(source, importer, {
+        ...options,
+        skipSelf: true,
+        custom: {
+          ...options.custom,
+          "node-resolve": { ...nodeResolveOptions, isRequire: false },
+        },
+      });
+    }
+  },
+};
+```
+
+## Browser and debug bundles
+
 The development-only `./debug` entry exports `createTelemetryDebugger`. It is not included in the
 root, instrumentation, or CDN bundles. Compose it with standard processor and exporter contracts
 to inspect emitted records and export results in the page, with optional bounded User Timing
@@ -77,12 +110,12 @@ in each Node job's check summary and uploads all three files as build artifacts.
 
 Every executable published entry point has absolute minified, gzip and Brotli budgets:
 
-| Entry point          | Minified |     Gzip |  Brotli |
-| -------------------- | -------: | -------: | ------: |
-| `.`                  |   177 kB |    56 kB |   49 kB |
-| `./instrumentations` | 78.25 kB | 29.75 kB | 26.5 kB |
-| `./debug`            |    16 kB |     6 kB |    5 kB |
-| `./snippet`          |     9 kB |     4 kB |  3.5 kB |
+| Entry point          | Minified |    Gzip |  Brotli |
+| -------------------- | -------: | ------: | ------: |
+| `.`                  |   180 kB | 56.5 kB | 49.5 kB |
+| `./instrumentations` | 84.25 kB | 31.5 kB |   28 kB |
+| `./debug`            |    16 kB |    6 kB |    5 kB |
+| `./snippet`          |     9 kB |    4 kB |  3.5 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
@@ -94,10 +127,10 @@ comparison remains informational and does not replace the absolute gate.
 emits them, so it must run after a production build. Their budgets block in every release channel,
 including alpha:
 
-| Artifact                                                   | Minified |      Gzip |   Brotli |
-| ---------------------------------------------------------- | -------: | --------: | -------: |
-| `opentelemetry-browser.{iife,umd}.min.js`                  | 206.5 kB | 66.125 kB | 57.75 kB |
-| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` |    63 kB |  19.25 kB |  17.5 kB |
+| Artifact                                                   | Minified |  Gzip |   Brotli |
+| ---------------------------------------------------------- | -------: | ----: | -------: |
+| `opentelemetry-browser.{iife,umd}.min.js`                  |   212 kB | 68 kB | 59.25 kB |
+| `opentelemetry-browser-instrumentations.{iife,umd}.min.js` | 64.75 kB | 20 kB |    18 kB |
 
 Instrumentation budgets include the opt-in dependency enrichment adapter, retryable patch cleanup,
 and conservative timing-overlap tracking. The self-contained SDK bundles include the instrumentation
@@ -110,7 +143,8 @@ These allowances also cover unresolved-owner tracking across cookie-access chang
 unvalidated renewals, and retryable conditional cleanup that preserves newer writes after re-entry.
 Corrective writes and their later retries now coordinate nested operations per cookie name, with
 bounded follow-up recovery. The root and SDK ceilings include this recovery state and guards that
-reject stale cookie reads without invalidating reads when unrelated cookies change. The snippet
+reject stale cookie reads without invalidating reads when unrelated cookies change. The root and
+SDK browser budgets also account for the OpenTelemetry SDK 3 migration. The snippet
 allowance covers the current loader generator, including startup buffering and diagnostic
 console-level validation. These ceilings reflect measured production minified, gzip, and Brotli
 output, with a small allowance for build variation; the blocking size gates remain enabled.
@@ -338,7 +372,7 @@ and ends. Browser requests other than the harness's intercepted local modules ar
 fail the measurement.
 
 This is an **ESM size-check bundle**, also included in the package, not complete application
-bytes: `@opentelemetry/api` and `@opentelemetry/api-logs` remain external. The package export
+bytes: `@opentelemetry/api` remains external for both traces and logs. The package export
 resolves to `dist/esm/index.js`. Unminified entry points, source maps, and declaration files are
 not added to the minified byte count.
 
