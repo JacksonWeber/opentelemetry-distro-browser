@@ -670,21 +670,35 @@ describe("PageViewInstrumentation", () => {
       });
 
       instrumentation.enable();
-      await settle();
+      await vi.waitFor(() => expect(provider.records).toHaveLength(1), {
+        timeout: BROWSER_ASYNC_TIMEOUT_MS,
+      });
       provider.records.length = 0;
 
-      // Block the main thread past the cap so the idle callback cannot run first.
-      history.pushState(null, "", "/slow");
-      const blockUntil = performance.now() + 150;
-      while (performance.now() < blockUntil) {
-        // Intentionally busy-wait to starve the settle path.
-      }
-      await settle();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.stubGlobal(
+        "requestAnimationFrame",
+        vi.fn(() => 1),
+      );
+      vi.stubGlobal("cancelAnimationFrame", vi.fn());
+      try {
+        history.pushState(null, "", "/slow");
+        await vi.advanceTimersByTimeAsync(39);
+        expect(provider.records).toHaveLength(0);
 
-      expect(provider.records).toHaveLength(1);
-      const attributes = attributesOf(provider.records[0] as LogRecord);
-      expect(attributes[ATTR_PAGE_VIEW_DURATION_SOURCE]).toBe("soft_navigation_capped");
-      expect(attributes[ATTR_PAGE_VIEW_DURATION]).toBe(40);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(provider.records).toHaveLength(1);
+        const attributes = attributesOf(provider.records[0] as LogRecord);
+        expect(attributes[ATTR_PAGE_VIEW_DURATION_SOURCE]).toBe("soft_navigation_capped");
+        expect(attributes[ATTR_PAGE_VIEW_DURATION]).toBe(40);
+
+        await vi.advanceTimersByTimeAsync(150);
+        expect(provider.records).toHaveLength(1);
+      } finally {
+        instrumentation.disable();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
     });
 
     it("never emits a negative duration", async () => {
