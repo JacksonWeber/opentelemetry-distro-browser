@@ -118,6 +118,536 @@ it("falls back to a missing cookie's storage backup and migrates it on activity"
   expect(storage.setItem).not.toHaveBeenCalled();
 });
 
+it.each(["user", "different-user", undefined, null, 42])(
+  "restores a known user's backup only when its anonymous owner matches (%j)",
+  async (anonymousId) => {
+    const { cookies, storage, values } = fakeBackends();
+    storage.getItem.mockReturnValue({
+      success: true,
+      value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId }),
+    });
+    const session = createSession({}, storage, cookies, key, undefined, storageKey, () => "user");
+    await session.start();
+    const id = session.getSessionId();
+    if (anonymousId === "user") expect(id).toBe("backup");
+    else expect(id).not.toBe("backup");
+    expect(values.get(key)).toBe(`${id}|${Date.now()}|${Date.now()}`);
+    session.backup();
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+      id,
+      anonymousId: "user",
+    });
+    session.shutdown();
+  },
+);
+
+it("defers a backup without writing until its anonymous owner resolves", async () => {
+  const { cookies, storage } = fakeBackends();
+  storage.getItem.mockReturnValue({
+    success: true,
+    value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "user" }),
+  });
+  let owner = undefined as string | undefined;
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  const provisional = session.getSessionId();
+  expect(provisional).not.toBe("backup");
+  session.backup();
+  expect(storage.setItem).not.toHaveBeenCalled();
+  expect(storage.removeItem).not.toHaveBeenCalled();
+  expect(cookies.set).not.toHaveBeenCalled();
+  owner = "user";
+  expect(session.getSessionId()).toBe("backup");
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id: "backup",
+    anonymousId: "user",
+  });
+  session.shutdown();
+});
+
+it("keeps session cookies authoritative without reading an ownerless backup", async () => {
+  const { cookies, storage, values } = fakeBackends();
+  values.set(key, `cookie|${Date.now()}|${Date.now()}`);
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => "user");
+  await session.start();
+  expect(session.getSessionId()).toBe("cookie");
+  expect(storage.getItem).not.toHaveBeenCalled();
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id: "cookie",
+    anonymousId: "user",
+  });
+  session.shutdown();
+});
+
+it("does not assign a new anonymous owner to an existing session during backup", async () => {
+  const { cookies, storage } = fakeBackends();
+  let owner = "original-user";
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  const id = session.getSessionId();
+  owner = "different-user";
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id,
+    anonymousId: "original-user",
+  });
+  session.shutdown();
+});
+
+it("forgets the previous owner on explicit opt-out before a new owner binds", async () => {
+  const { cookies, storage } = fakeBackends();
+  let owner: string | null = "old-user";
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  const id = session.getSessionId();
+  owner = null;
+  session.clearOwner();
+  owner = "new-user";
+  session.refreshOwner();
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id,
+    anonymousId: "new-user",
+  });
+  session.shutdown();
+});
+
+it("preserves backup restoration without identity permission and rechecks on opt-in", async () => {
+  const { cookies, storage, values } = fakeBackends();
+  storage.getItem.mockReturnValue({
+    success: true,
+    value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+  });
+  let owner: string | null = null;
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  expect(session.getSessionId()).toBe("backup");
+  owner = "new-user";
+  expect(session.getSessionId()).not.toBe("backup");
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id: values.get(key)!.split("|")[0],
+    anonymousId: "new-user",
+  });
+  session.shutdown();
+});
+
+it.each(["old-user", "new-user"])(
+  "defers a restored backup's writes during unresolved opt-in and recovers for %s",
+  async (resolvedOwner) => {
+    const { cookies, storage, values } = fakeBackends();
+    const backup = JSON.stringify({
+      id: "backup",
+      startTimestamp: Date.now(),
+      anonymousId: "old-user",
+    });
+    storage.getItem.mockReturnValue({ success: true, value: backup });
+    let owner: string | null | undefined = null;
+    const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+    await session.start();
+    owner = undefined;
+    session.refreshOwner();
+    expect(session.getSessionId()).toBe("backup");
+    vi.setSystemTime(Date.now() + 1000);
+    expect(session.getSessionId()).toBe("backup");
+    session.backup();
+    expect(cookies.set).not.toHaveBeenCalled();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(storage.removeItem).not.toHaveBeenCalled();
+
+    owner = resolvedOwner;
+    const id = session.getSessionId();
+    if (resolvedOwner === "old-user") expect(id).toBe("backup");
+    else expect(id).not.toBe("backup");
+    expect(values.get(key)!.split("|")[0]).toBe(id);
+    session.backup();
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+      id,
+      anonymousId: resolvedOwner,
+    });
+    session.shutdown();
+  },
+);
+
+it("captures the current owner for each renewed session, not the previous session's owner", async () => {
+  const { cookies, storage } = fakeBackends();
+  let owner = "original-user";
+  const session = createSession(
+    { maxDuration: 1 },
+    storage,
+    cookies,
+    key,
+    undefined,
+    storageKey,
+    () => owner,
+  );
+  await session.start();
+  const original = session.getSessionId();
+  owner = "new-user";
+  vi.setSystemTime(Date.now() + 1000);
+  const renewed = session.getSessionId();
+  expect(renewed).not.toBe(original);
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+    id: renewed,
+    anonymousId: "new-user",
+  });
+  session.shutdown();
+});
+
+it("removes only its own old renewal when identity changes inside a direct cookie hook", async () => {
+  const { storage } = fakeBackends();
+  storage.getItem.mockReturnValue({
+    success: true,
+    value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+  });
+  let owner: string | null = null;
+  const values = new Map<string, string>();
+  const cookies = createCookieManager({
+    getCookie: (name) => values.get(name) ?? "",
+    setCookie(name, formatted) {
+      const value = formatted.split(";")[0]!;
+      if (value.startsWith("backup|")) {
+        owner = "new-user";
+        session.refreshOwner();
+      }
+      values.set(name, value);
+    },
+    delCookie: (name) => values.delete(name),
+  });
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  const id = session.getSessionId();
+  expect(id).not.toBe("backup");
+  expect(session.getSessionId()).toBe(id);
+  session.backup();
+  expect(values.get(key) ?? "").not.toContain("backup|");
+  session.shutdown();
+  cookies.shutdown();
+});
+
+it.each(["refresh", "activity", "backup"] as const)(
+  "bounds restored-session cleanup when a read hook re-enters %s",
+  async (action) => {
+    const { storage } = fakeBackends();
+    storage.getItem.mockReturnValue({
+      success: true,
+      value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+    });
+    let owner: string | null = null;
+    let reenter = false;
+    let depth = 0;
+    let maxDepth = 0;
+    const values = new Map<string, string>();
+    const cookies = createCookieManager({
+      getCookie(name) {
+        if (reenter) {
+          depth++;
+          maxDepth = Math.max(maxDepth, depth);
+          try {
+            // Fail deterministically rather than depending on a browser's stack limit.
+            if (depth < 20) {
+              if (action === "refresh") session.refreshOwner();
+              else if (action === "activity") session.getSessionId();
+              else session.backup();
+            }
+          } finally {
+            depth--;
+          }
+        }
+        return values.get(name) ?? "";
+      },
+      setCookie: (name, formatted) => values.set(name, formatted.split(";")[0]!),
+      delCookie: (name) => values.delete(name),
+    });
+    const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+    await session.start();
+    expect(session.getSessionId()).toBe("backup");
+    owner = "new-user";
+    reenter = true;
+    session.refreshOwner();
+    session.backup();
+    const id = session.getSessionId();
+    reenter = false;
+    expect(maxDepth).toBeLessThanOrEqual(2);
+    expect(id).not.toBe("backup");
+    expect(session.getSessionId()).toBe(id);
+    expect(values.get(key)?.split("|")[0]).toBe(id);
+    session.shutdown();
+    cookies.shutdown();
+  },
+);
+
+it.each(["accept", "reject", "throw", "defer"] as const)(
+  "preserves a newer session selected during stale-cookie deletion when its write will %s",
+  async (result) => {
+    const { storage } = fakeBackends();
+    storage.getItem.mockReturnValue({
+      success: true,
+      value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+    });
+    let owner: string | null = null;
+    let reenter = false;
+    let entered = false;
+    let newerId: string | undefined;
+    const values = new Map<string, string>();
+    const cookies = createCookieManager({
+      getCookie: (name) => values.get(name) ?? "",
+      setCookie: (name, formatted) => values.set(name, formatted.split(";")[0]!),
+      delCookie(name) {
+        values.delete(name);
+        if (reenter && !entered) {
+          entered = true;
+          if (result === "defer") cookies.setEnabled(false);
+          newerId = session.getSessionId();
+        }
+        // The outer delete completes after the nested session selection and write.
+        values.delete(name);
+      },
+    });
+    const sessionCookies = {
+      ...cookies,
+      set(...args: Parameters<typeof cookies.set>) {
+        if (reenter && !args[1].startsWith("backup|")) {
+          if (result === "reject") return false;
+          if (result === "throw") throw new Error("Persistence unavailable");
+        }
+        return cookies.set(...args);
+      },
+    };
+    const session = createSession(
+      {},
+      storage,
+      sessionCookies,
+      key,
+      undefined,
+      storageKey,
+      () => owner,
+    );
+    await session.start();
+    expect(session.getSessionId()).toBe("backup");
+    owner = "new-user";
+    reenter = true;
+    session.refreshOwner();
+    reenter = false;
+    expect(newerId).toBeDefined();
+    expect(newerId).not.toBe("backup");
+    cookies.setEnabled(true);
+    expect(session.getSessionId()).toBe(newerId);
+    expect(values.get(key)?.split("|")[0]).toBe(newerId);
+    session.backup();
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1])).toMatchObject({
+      id: newerId,
+      anonymousId: "new-user",
+    });
+    session.shutdown();
+    cookies.shutdown();
+  },
+);
+
+it.each(["read", "delete"])(
+  "retries safe stale-cookie cleanup on backup after a temporary %s failure",
+  async (failure) => {
+    const { storage } = fakeBackends();
+    storage.getItem.mockReturnValue({
+      success: true,
+      value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+    });
+    let owner: string | null = null;
+    let failing = false;
+    const values = new Map<string, string>();
+    const cookies = createCookieManager({
+      getCookie(name) {
+        if (failing && failure === "read") throw new Error("unavailable");
+        return values.get(name) ?? "";
+      },
+      setCookie: (name, formatted) => {
+        values.set(name, formatted.split(";")[0]!);
+      },
+      delCookie(name) {
+        if (failing && failure === "delete") throw new Error("unavailable");
+        values.delete(name);
+      },
+    });
+    const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+    await session.start();
+    expect(session.getSessionId()).toBe("backup");
+    failing = true;
+    owner = "new-user";
+    session.refreshOwner();
+    expect(values.get(key)).toContain("backup|");
+    failing = false;
+    session.backup();
+    expect(values.has(key)).toBe(false);
+    session.shutdown();
+    cookies.shutdown();
+  },
+);
+
+it("does not overwrite a newer deferred cookie with a restoration read's stale value", async () => {
+  let failing = true;
+  let replace = false;
+  const values = new Map([[key, `old|${Date.now()}|${Date.now()}`]]);
+  const newer = `newer|${Date.now()}|${Date.now()}`;
+  const cookies = createCookieManager({
+    getCookie(name) {
+      if (failing) throw new Error("Read unavailable");
+      const observed = values.get(name) ?? "";
+      if (replace) {
+        replace = false;
+        cookies.setEnabled(false);
+        cookies.set(name, newer);
+        session.getSessionId();
+      }
+      return observed;
+    },
+    setCookie: (name, formatted) => values.set(name, formatted.split(";")[0]!),
+  });
+  const session = createSession({}, null, cookies);
+  await session.start();
+  session.getSessionId();
+  failing = false;
+  replace = true;
+  session.getSessionId();
+  cookies.setEnabled(true);
+  expect(values.get(key)).toBe(newer);
+  expect(session.getSessionId()).toBe("newer");
+  session.shutdown();
+  cookies.shutdown();
+});
+
+it("restores a session even when reading its cookie writes a different cookie", async () => {
+  const value = `existing|${Date.now()}|${Date.now()}`;
+  const cookies = createCookieManager({
+    getCookie() {
+      cookies.set("other", "updated");
+      return value;
+    },
+    setCookie() {},
+  });
+  const session = createSession({}, null, cookies);
+  await session.start();
+  expect(session.getSessionId()).toBe("existing");
+  session.shutdown();
+  cookies.shutdown();
+});
+
+it("keeps the cookie after same-owner renewal re-enters rejected-cookie cleanup", async () => {
+  const { storage } = fakeBackends();
+  storage.getItem.mockReturnValue({
+    success: true,
+    value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+  });
+  let owner: string | null | undefined = null;
+  let resolveOwner = false;
+  const values = new Map<string, string>();
+  const cookies = createCookieManager({
+    getCookie(name) {
+      const observed = values.get(name) ?? "";
+      if (resolveOwner) {
+        resolveOwner = false;
+        owner = "old-user";
+        session.getSessionId();
+      }
+      return observed;
+    },
+    setCookie: (name, formatted) => values.set(name, formatted.split(";")[0]!),
+    delCookie: (name) => values.delete(name),
+  });
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  expect(session.getSessionId()).toBe("backup");
+  owner = undefined;
+  resolveOwner = true;
+  session.refreshOwner();
+  expect(session.getSessionId()).toBe("backup");
+  expect(values.get(key)?.split("|")[0]).toBe("backup");
+  session.shutdown();
+  cookies.shutdown();
+});
+
+it("preserves a newer session written inside the invalidated direct renewal hook", async () => {
+  const { storage } = fakeBackends();
+  storage.getItem.mockReturnValue({
+    success: true,
+    value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+  });
+  let owner: string | null = null;
+  const newer = `new-session|${Date.now()}|${Date.now()}`;
+  const values = new Map<string, string>();
+  const cookies = createCookieManager({
+    getCookie: (name) => values.get(name) ?? "",
+    setCookie(name, formatted) {
+      const value = formatted.split(";")[0]!;
+      if (value.startsWith("backup|")) {
+        owner = "new-user";
+        session.refreshOwner();
+        values.set(name, newer);
+        expect(session.getSessionId()).toBe("new-session");
+      }
+      values.set(name, value);
+    },
+    delCookie: (name) => values.delete(name),
+  });
+  const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+  await session.start();
+  expect(session.getSessionId()).toBe("new-session");
+  expect(values.get(key)).toBe(newer);
+  session.backup();
+  expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1]).id).toBe("new-session");
+  session.shutdown();
+  cookies.shutdown();
+});
+
+it.each([false, true])(
+  "retries rejected replay cleanup after a failed read (nested activity=%s)",
+  async (nested) => {
+    const { storage } = fakeBackends();
+    storage.getItem.mockReturnValue({
+      success: true,
+      value: JSON.stringify({ id: "backup", startTimestamp: Date.now(), anonymousId: "old-user" }),
+    });
+    let owner: string | null = null;
+    let failing = false;
+    const values = new Map<string, string>();
+    const cookies = createCookieManager({
+      enabled: false,
+      getCookie(name) {
+        if (failing) throw new Error("unavailable");
+        return values.get(name) ?? "";
+      },
+      setCookie(name, formatted) {
+        const value = formatted.split(";")[0]!;
+        if (value.startsWith("backup|")) {
+          owner = "new-user";
+          session.refreshOwner();
+          if (nested) expect(session.getSessionId()).not.toBe("backup");
+          values.set(name, value);
+          failing = true;
+        } else values.set(name, value);
+      },
+      delCookie: (name) => values.delete(name),
+    });
+    const session = createSession({}, storage, cookies, key, undefined, storageKey, () => owner);
+    await session.start();
+    expect(session.getSessionId()).toBe("backup");
+    cookies.setEnabled(true);
+    expect(values.get(key)).toContain("backup|");
+    failing = false;
+    session.backup();
+    if (nested) {
+      // The cancelled outer replay must restore the newer nested write, not delete it.
+      const current = decode(values.get(key)!);
+      expect(current.id).not.toBe("backup");
+      expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1]).id).toBe(current.id);
+    } else expect(values.has(key)).toBe(false);
+    session.shutdown();
+    cookies.shutdown();
+  },
+);
+
 it.each(["existing", "missing", "malformed"])(
   "keeps a stable provisional session without persistence until read recovery (%s cookie)",
   async (state) => {
