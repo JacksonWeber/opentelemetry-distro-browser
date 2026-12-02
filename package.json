@@ -68,7 +68,7 @@
   },
   "scripts": {
     "clean": "node scripts/clean.mjs",
-    "build": "npm run clean && rollup --config && node scripts/cdn.mjs",
+    "build": "npm run clean && rollup --config",
     "docs": "typedoc",
     "typecheck": "tsc --noEmit -p tsconfig.src.json && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint . --max-warnings 0",

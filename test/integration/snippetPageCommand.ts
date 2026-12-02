@@ -4,6 +4,7 @@
 import { defineBrowserCommand } from "@vitest/browser";
 import { readFile } from "node:fs/promises";
 import type {} from "vitest/browser";
+import { OPENTELEMETRY_BROWSER_VERSION } from "../../src/shared/constants.js";
 import { SDK_STATS_ENDPOINT } from "../fixtures/sdkStats.js";
 
 type CookieCleanup = "del" | "purge" | "clear" | "deferred-clear" | "disable" | "shutdown-del";
@@ -26,6 +27,19 @@ export const loadSnippetPage = defineBrowserCommand(
     snippetPage.on("console", (message) => diagnostics.push(`console: ${message.text()}`));
     snippetPage.on("pageerror", (error) => diagnostics.push(`pageerror: ${error.message}`));
     try {
+      // Keep the generated URL and integrity intact. Only substitute the CDN response.
+      const file = `opentelemetry-browser.${OPENTELEMETRY_BROWSER_VERSION}.min.js`;
+      await snippetPage.route("https://js.monitor.azure.com/**", async (route) => {
+        if (route.request().url() !== `https://js.monitor.azure.com/next/otel/${file}`) {
+          return route.abort();
+        }
+        const bytes = await readFile(new URL(`../../cdn/${file}`, import.meta.url));
+        const tampered = new URL(pageUrl).searchParams.get("scenario") === "tampered";
+        return route.fulfill({
+          headers: { "access-control-allow-origin": "*", "content-type": "text/javascript" },
+          body: tampered ? Buffer.concat([bytes, Buffer.from("\n// modified\n")]) : bytes,
+        });
+      });
       await snippetPage.route(SDK_STATS_ENDPOINT, (route) =>
         route.fulfill({
           status: route.request().method() === "OPTIONS" ? 204 : 200,

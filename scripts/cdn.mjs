@@ -301,16 +301,22 @@ export async function prepareCdn({
   for (const [file, json] of integrityFiles) {
     await writeFile(resolve(outputDirectory, file), `${JSON.stringify(json, null, 2)}\n`);
   }
-  return [...integrityFiles.keys()];
+  return integrityFiles;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Prepares this package's release and returns the manifest entry for the default loader URL. */
+export async function prepareReleaseCdn() {
   const { version } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
   const written = await prepareCdn({
     version,
     sourceDirectory: resolve(root, "dist", "browser"),
   });
   process.stdout.write(
-    `Prepared CDN files for ${getCdnUrl(version, "")} (${written.join(", ")})\n`,
+    `Prepared CDN files for ${getCdnUrl(version, "")} (${[...written.keys()].join(", ")})\n`,
   );
+  return written.get(`opentelemetry-browser.${version}.integrity.json`).ext["@min.js"];
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await prepareReleaseCdn();
 }

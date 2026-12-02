@@ -323,11 +323,20 @@ test("rejects malformed destination integrity metadata", async (t) => {
   }
 });
 
-test("the snippet loads this version's CDN bundle by default", async () => {
+test("the snippet pins only the default CDN URL to the prepared bytes unless overridden", async () => {
   const { getSdkLoaderScript } = await import("../../dist/esm/snippet.js");
-  const script = getSdkLoaderScript({ connectionString: "InstrumentationKey=test" });
-  const src = /"src":"([^"]+)"/.exec(script)?.[1];
-  assert.equal(src, getCdnUrl(version, `opentelemetry-browser.${version}.min.js`));
+  const file = `opentelemetry-browser.${version}.min.js`;
+  const src = getCdnUrl(version, file);
+  const integrity = `sha384-${sha("sha384", await readFile(resolve(cdnDirectory, file)))}`;
+  const loader = (config = {}) =>
+    getSdkLoaderScript({ connectionString: "InstrumentationKey=test", ...config });
+  assert.ok(loader().includes(`"src":"${src}"`));
+  assert.ok(loader().includes(`"integrity":"${integrity}"`));
+  assert.equal(loader({ src }), loader());
+  assert.ok(loader({ integrity: "explicit" }).includes('"integrity":"explicit"'));
+  for (const custom of [src.replace(`.${version}.`, ".0."), `${src}?v=1`, `/${file}`]) {
+    assert.ok(!loader({ src: custom }).includes('"integrity":'));
+  }
 });
 
 test("the documented snippets match the generated loader", async () => {

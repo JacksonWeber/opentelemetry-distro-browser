@@ -12,6 +12,7 @@ type BrowserInstance = NonNullable<NonNullable<TestUserConfig["browser"]>["insta
 
 export default defineConfig({
   ...config,
+  define: {},
   resolve: { ...config.resolve, alias: [] },
   test: {
     ...config.test,

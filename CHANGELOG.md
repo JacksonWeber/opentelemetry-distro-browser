@@ -6,6 +6,8 @@ All notable changes to this package are documented in this file.
 
 ### Fixed
 
+- Verify the default CDN bundle automatically with a build-time integrity hash. Custom loader
+  URLs still use only caller-supplied integrity metadata.
 - Release owned trace and log globals when first initialization fails, including failures in
   registration diagnostics, while preserving foreign providers installed before rollback.
 - Treat structured and non-finite HTTP status attributes as absent during Azure Monitor conversion,

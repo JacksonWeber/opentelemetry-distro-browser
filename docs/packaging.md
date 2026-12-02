@@ -145,9 +145,10 @@ Corrective writes and their later retries now coordinate nested operations per c
 bounded follow-up recovery. The root and SDK ceilings include this recovery state and guards that
 reject stale cookie reads without invalidating reads when unrelated cookies change. The root and
 SDK browser budgets also account for the OpenTelemetry SDK 3 migration. The snippet
-allowance covers the current loader generator, including startup buffering and diagnostic
-console-level validation. These ceilings reflect measured production minified, gzip, and Brotli
-output, with a small allowance for build variation; the blocking size gates remain enabled.
+allowance covers the embedded CDN integrity hash, diagnostic console-level validation and opt-in
+startup error capture. Neither the default inline snippet nor the CDN bundles include the early
+error queue. These ceilings reflect measured production minified, gzip, and Brotli output, with
+a small allowance for build variation. The blocking size gates remain enabled.
 
 Click Analytics is available only through the npm instrumentations entry, including its factory and
 behavior validators. Its implementation remains a lazy npm chunk; neither the root SDK nor either

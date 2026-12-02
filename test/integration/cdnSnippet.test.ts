@@ -140,7 +140,7 @@ it("applies snippet configuration: opt-in instrumentations and resource attribut
 });
 
 it.each([
-  ["an integrity mismatch", "tampered"],
+  ["a modified bundle at the default CDN URL", "tampered"],
   ["a missing bundle", "missing"],
 ] as const)("reports %s as an initialization failure", async (_label, scenario) => {
   const { state, captureUrl } = await openSnippetPage(scenario);
