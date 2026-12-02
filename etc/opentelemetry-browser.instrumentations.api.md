@@ -8,7 +8,6 @@ import { Attributes } from '@opentelemetry/api';
 import { ConsoleInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/console';
 import { ErrorsInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/errors';
 import { FetchInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/fetch';
-import { InstrumentationConfig } from '@opentelemetry/instrumentation';
 import { LoggerProvider } from '@opentelemetry/api';
 import { LogRecord } from '@opentelemetry/api';
 import { NavigationInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/navigation';
@@ -54,7 +53,7 @@ export interface ClickAnalyticsInstrumentation extends BrowserInstrumentation {
 }
 
 // @public
-export interface ClickAnalyticsInstrumentationConfig extends InstrumentationConfig {
+export interface ClickAnalyticsInstrumentationConfig {
     readonly applyCustomLogRecordData?: (record: LogRecord) => void;
     readonly autoCapture?: boolean;
     readonly behaviorValidator?: (value: string | number) => string | number;
@@ -80,6 +79,7 @@ export interface ClickAnalyticsInstrumentationConfig extends InstrumentationConf
     };
     readonly defaultRightClickBhvr?: string | number;
     readonly dropInvalidEvents?: boolean;
+    enabled?: boolean;
     readonly pageTags?: ClickAnalyticsProperties;
     readonly trackElementTypes?: string;
     readonly urlCollectHash?: boolean;

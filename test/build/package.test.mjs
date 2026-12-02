@@ -242,6 +242,8 @@ test("click analytics exposes a type-only capture interface and matching factory
     const declarations = await readFile(new URL(file, root), "utf8");
     assert.match(declarations, /interface ClickAnalyticsInstrumentation\b/);
     assert.doesNotMatch(declarations, /class ClickAnalyticsInstrumentation\b/);
+    assert.match(declarations, /interface ClickAnalyticsInstrumentationConfig\s*\{/);
+    assert.doesNotMatch(declarations, /["']@opentelemetry\/instrumentation["']/);
   }
   for (const instrumentations of [
     await import(new URL("dist/esm/instrumentations.js", root).href),

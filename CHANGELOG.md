@@ -22,6 +22,8 @@ All notable changes to this package are documented in this file.
 
 ### Changed
 
+- Declare `enabled` directly on `ClickAnalyticsInstrumentationConfig` instead of inheriting it
+  from OpenTelemetry's instrumentation package.
 - Export distribution-owned TypeScript option types for the nine browser presets from
   `@microsoft/opentelemetry-browser/instrumentations`. Existing settings, defaults, and runtime
   behavior are unchanged.
