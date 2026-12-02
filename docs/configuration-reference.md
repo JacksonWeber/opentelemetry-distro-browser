@@ -792,21 +792,23 @@ BFCache away time.
 
 Import `getInstrumentations` from `@microsoft/opentelemetry-browser/instrumentations`, await it, and
 pass the returned array as `instrumentations`. Calling the helper is opt-in: without it, fetch and
-XHR are not installed automatically. Its options use the upstream configuration types from
-`@opentelemetry/browser-instrumentation` **0.12.1**, except for distribution-owned `clickAnalytics`;
-do not confuse them with the initialization object or loader configuration.
+XHR are not installed automatically. `InstrumentationOptions` and the individual preset option
+types (for example, `FetchInstrumentationOptions`) are exported by the same entry point. The
+distribution owns these types and forwards their settings to its pinned browser instrumentations.
+New experimental upstream settings are not automatically part of the preset contract. These
+options are separate from SDK initialization options and the JSON-only loader configuration.
 
 | Helper key         | Constructed by default | Settings beyond `enabled`                                                                                                       |
 | ------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `fetch`            | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `requestHook`, `applyCustomAttributesOnSpan` |
-| `xhr`              | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `applyCustomAttributesOnSpan`                |
+| `xhr`              | Yes                    | `ignoreUrls`, `propagateTraceHeaderCorsUrls`, `measureRequestSize`, `sanitizeUrl`, `requestHook`, `applyCustomAttributesOnSpan` |
 | `console`          | No                     | `logMethods`, `messageSerializer`                                                                                               |
 | `errors`           | No                     | `applyCustomAttributes`                                                                                                         |
 | `navigation`       | No                     | `useNavigationApiIfAvailable`, `sanitizeUrl`, `applyCustomLogRecordData`                                                        |
 | `navigationTiming` | No                     | None                                                                                                                            |
 | `resourceTiming`   | No                     | `initiatorTypes`, `ignoreUrls`, `batchSize`, `maxQueueSize`, `forceProcessingAfter`, `maxProcessingTime`                        |
 | `userAction`       | No                     | `autoCapturedActions`, `applyCustomLogRecordData`                                                                               |
-| `webVitals`        | No                     | `includeRawAttribution`, `applyCustomLogRecordData`                                                                             |
+| `webVitals`        | No                     | `includeRawAttribution`, `applyCustomLogRecordData`, `reportAllChanges`, `reportSoftNavs`, `sanitizeUrl`                        |
 | `clickAnalytics`   | No                     | npm-only: `autoCapture`, `callback`, `pageTags`, `coreData`, `dataTags`; [all options](#click-analytics)                        |
 
 - `enabled` is a boolean. Fetch/XHR are constructed unless `false`; other modules require `true`.
@@ -819,7 +821,8 @@ do not confuse them with the initialization object or loader configuration.
   Same-origin trace propagation is supported; cross-origin propagation requires an allowed URL
   and server CORS permission for the propagation headers. Fetch/XHR require a trace pipeline.
 - Fetch's `requestHook(span, request)` runs before sending; its attribute hook receives
-  `(span, request, result)`. XHR's attribute hook receives `(span, xhr)`. Errors'
+  `(span, request, result)`, where `result` is a `Response` or `FetchInstrumentationError`.
+  XHR's request and attribute hooks receive `(span, xhr)`. Errors'
   `applyCustomAttributes(error)` returns additional attributes. Log-record hooks mutate a record.
 - Console captures `log`, `warn`, `error`, `info` and `debug` unless `logMethods` narrows the list.
   `messageSerializer(args)` controls the message body. Avoid collecting sensitive console output.
@@ -831,7 +834,9 @@ do not confuse them with the initialization object or loader configuration.
 - User actions currently capture `click` by default; `autoCapturedActions` selects actions.
   Review CSS selectors and `data-otel-*` element attributes for sensitive content.
 - Web Vitals `includeRawAttribution` defaults to `false`; enabling it includes attribution JSON in
-  the log body. Availability depends on browser performance APIs and user activity.
+  the log body. `reportAllChanges` reports interim CLS, INP and LCP values; `reportSoftNavs`
+  reports metrics for soft navigations where supported. Both default to `false`. `sanitizeUrl`
+  customizes the reported navigation URL. Availability depends on browser support and user activity.
 
 ### Runtime instrumentation controls
 

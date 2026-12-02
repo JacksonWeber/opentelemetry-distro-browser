@@ -4,27 +4,21 @@
 
 ```ts
 
+import { Attributes } from '@opentelemetry/api';
 import { ConsoleInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/console';
-import { ConsoleInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/console';
 import { ErrorsInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/errors';
-import { ErrorsInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/errors';
 import { FetchInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/fetch';
-import { FetchInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/fetch';
 import { InstrumentationConfig } from '@opentelemetry/instrumentation';
 import { LoggerProvider } from '@opentelemetry/api';
 import { LogRecord } from '@opentelemetry/api';
 import { NavigationInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/navigation';
-import { NavigationInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/navigation';
 import { NavigationTimingInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/navigation-timing';
 import { ResourceTimingInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/resource-timing';
-import { ResourceTimingInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/resource-timing';
+import { Span } from '@opentelemetry/api';
 import { TracerProvider } from '@opentelemetry/api';
 import { UserActionInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/user-action';
-import { UserActionInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/user-action';
 import { WebVitalsInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/web-vitals';
-import { WebVitalsInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/web-vitals';
 import { XhrInstrumentation } from '@opentelemetry/browser-instrumentation/experimental/xhr';
-import { XhrInstrumentationConfig } from '@opentelemetry/browser-instrumentation/experimental/xhr';
 
 // @public
 export function BehaviorEnumValidator(values: Readonly<Record<string, string | number>>): (key: string | number) => string | number;
@@ -128,6 +122,13 @@ export interface ClickAnalyticsPageActionOverrides {
 export type ClickAnalyticsProperties = Record<string, string | number | boolean | string[] | number[] | boolean[] | object | undefined>;
 
 // @public
+export interface ConsoleInstrumentationOptions {
+    enabled?: boolean;
+    logMethods?: ("log" | "warn" | "error" | "info" | "debug")[];
+    messageSerializer?: (args: unknown[]) => string;
+}
+
+// @public
 export function createClickAnalyticsInstrumentation(config?: ClickAnalyticsInstrumentationConfig): Promise<ClickAnalyticsInstrumentation>;
 
 // @public
@@ -141,39 +142,102 @@ export interface DependencyInstrumentationOptions {
 }
 
 // @public
+export interface ErrorsInstrumentationOptions {
+    applyCustomAttributes?: (error: Error | string) => Attributes;
+    enabled?: boolean;
+}
+
+// @public
+export interface FetchInstrumentationError {
+    // (undocumented)
+    message: string;
+    name?: string;
+    // (undocumented)
+    status?: number;
+}
+
+// @public
+export interface FetchInstrumentationOptions {
+    applyCustomAttributesOnSpan?: (span: Span, request: Request | RequestInit, result: Response | FetchInstrumentationError) => void;
+    enabled?: boolean;
+    ignoreUrls?: (string | RegExp)[];
+    measureRequestSize?: boolean;
+    propagateTraceHeaderCorsUrls?: (string | RegExp)[];
+    requestHook?: (span: Span, request: Request | RequestInit) => void;
+    sanitizeUrl?: (url: string) => string;
+}
+
+// @public
 export function getInstrumentations(options?: InstrumentationOptions): Promise<BrowserInstrumentation[]>;
 
 // @public
 export interface InstrumentationOptions {
     clickAnalytics?: ClickAnalyticsInstrumentationConfig;
-    console?: ConsoleInstrumentationConfig & {
-        enabled?: boolean;
-    };
+    console?: ConsoleInstrumentationOptions;
     dependencies?: DependencyInstrumentationOptions;
-    errors?: ErrorsInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    fetch?: FetchInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    navigation?: NavigationInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    navigationTiming?: {
-        enabled?: boolean;
-    };
-    resourceTiming?: ResourceTimingInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    userAction?: UserActionInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    webVitals?: WebVitalsInstrumentationConfig & {
-        enabled?: boolean;
-    };
-    xhr?: XhrInstrumentationConfig & {
-        enabled?: boolean;
-    };
+    errors?: ErrorsInstrumentationOptions;
+    fetch?: FetchInstrumentationOptions;
+    navigation?: NavigationInstrumentationOptions;
+    navigationTiming?: NavigationTimingInstrumentationOptions;
+    resourceTiming?: ResourceTimingInstrumentationOptions;
+    userAction?: UserActionInstrumentationOptions;
+    webVitals?: WebVitalsInstrumentationOptions;
+    xhr?: XhrInstrumentationOptions;
+}
+
+// @public
+export interface NavigationInstrumentationOptions {
+    // @deprecated
+    applyCustomLogRecordData?: (logRecord: LogRecord) => void;
+    enabled?: boolean;
+    sanitizeUrl?: (url: string) => string;
+    useNavigationApiIfAvailable?: boolean;
+}
+
+// @public
+export interface NavigationTimingInstrumentationOptions {
+    enabled?: boolean;
+}
+
+// @public
+export interface ResourceTimingInstrumentationOptions {
+    batchSize?: number;
+    enabled?: boolean;
+    forceProcessingAfter?: number;
+    ignoreUrls?: (string | RegExp)[];
+    initiatorTypes?: string[];
+    maxProcessingTime?: number;
+    maxQueueSize?: number;
+}
+
+// @public
+export interface UserActionInstrumentationOptions {
+    // @deprecated
+    applyCustomLogRecordData?: (logRecord: LogRecord) => void;
+    autoCapturedActions?: "click"[];
+    enabled?: boolean;
+}
+
+// @public
+export interface WebVitalsInstrumentationOptions {
+    // @deprecated
+    applyCustomLogRecordData?: (logRecord: LogRecord) => void;
+    enabled?: boolean;
+    includeRawAttribution?: boolean;
+    reportAllChanges?: boolean;
+    reportSoftNavs?: boolean;
+    sanitizeUrl?: (url: string) => string;
+}
+
+// @public
+export interface XhrInstrumentationOptions {
+    applyCustomAttributesOnSpan?: (span: Span, xhr: XMLHttpRequest) => void;
+    enabled?: boolean;
+    ignoreUrls?: (string | RegExp)[];
+    measureRequestSize?: boolean;
+    propagateTraceHeaderCorsUrls?: (string | RegExp)[];
+    requestHook?: (span: Span, xhr: XMLHttpRequest) => void;
+    sanitizeUrl?: (url: string) => string;
 }
 
 // (No @packageDocumentation comment for this package)

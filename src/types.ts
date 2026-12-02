@@ -11,39 +11,26 @@ import type {
 import type { LogRecordProcessor } from "@opentelemetry/sdk-logs";
 import type { Resource } from "@opentelemetry/resources";
 import type { SpanProcessor } from "@opentelemetry/sdk-trace";
-import type {
-  ConsoleInstrumentation,
-  ConsoleInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/console";
-import type {
-  ErrorsInstrumentation,
-  ErrorsInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/errors";
-import type {
-  FetchInstrumentation,
-  FetchInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/fetch";
-import type {
-  NavigationInstrumentation,
-  NavigationInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/navigation";
+import type { ConsoleInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/console";
+import type { ErrorsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/errors";
+import type { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
+import type { NavigationInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/navigation";
 import type { NavigationTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/navigation-timing";
+import type { ResourceTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
+import type { UserActionInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/user-action";
+import type { WebVitalsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
+import type { XhrInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/xhr";
 import type {
-  ResourceTimingInstrumentation,
-  ResourceTimingInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
-import type {
-  UserActionInstrumentation,
-  UserActionInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/user-action";
-import type {
-  WebVitalsInstrumentation,
-  WebVitalsInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
-import type {
-  XhrInstrumentation,
-  XhrInstrumentationConfig,
-} from "@opentelemetry/browser-instrumentation/experimental/xhr";
+  ConsoleInstrumentationOptions,
+  ErrorsInstrumentationOptions,
+  FetchInstrumentationOptions,
+  NavigationInstrumentationOptions,
+  NavigationTimingInstrumentationOptions,
+  ResourceTimingInstrumentationOptions,
+  UserActionInstrumentationOptions,
+  WebVitalsInstrumentationOptions,
+  XhrInstrumentationOptions,
+} from "./instrumentation/browserInstrumentation/options.js";
 import type { AzureMonitorOptions } from "./exporter/base.js";
 import type { PageViewInstrumentationConfig } from "./instrumentation/pageView/types.js";
 import type { ClickAnalyticsInstrumentationConfig } from "./instrumentation/clickAnalytics/types.js";
@@ -117,9 +104,8 @@ export interface DependencyInstrumentationOptions {
  * Selects and configures the instrumentations that `getInstrumentations` constructs.
  *
  * @remarks
- * Except for `dependencies`, each key configures one instrumentation using its own
- * configuration type, so every setting it supports is available and stays in step with its source
- * without being restated here.
+ * Each preset has a distribution-owned configuration type. Experimental upstream constructor
+ * options do not automatically become part of this public contract.
  *
  * `fetch` and `xhr` are constructed unless `enabled` is `false`. Every other instrumentation is
  * constructed only when `enabled` is `true`. Nothing is constructed until `getInstrumentations`
@@ -135,35 +121,35 @@ export interface InstrumentationOptions {
   /** Optional policy shared by the selected fetch and XHR instrumentations. */
   dependencies?: DependencyInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/errors`. */
-  errors?: ErrorsInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the browser errors preset. */
+  errors?: ErrorsInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/fetch`. */
-  fetch?: FetchInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the fetch preset. */
+  fetch?: FetchInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/xhr`. */
-  xhr?: XhrInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the XMLHttpRequest preset. */
+  xhr?: XhrInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/navigation`. */
-  navigation?: NavigationInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the navigation preset. */
+  navigation?: NavigationInstrumentationOptions;
 
-  /** Selects navigation timing collection. Defaults to false; the native constructor has no options. */
-  navigationTiming?: { enabled?: boolean };
+  /** Selects the navigation timing preset. */
+  navigationTiming?: NavigationTimingInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/resource-timing`. */
-  resourceTiming?: ResourceTimingInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the resource timing preset. */
+  resourceTiming?: ResourceTimingInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/user-action`. */
-  userAction?: UserActionInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the user action preset. */
+  userAction?: UserActionInstrumentationOptions;
 
   /** npm-only Application Insights-compatible click content. Prefer this or `userAction`, not both. */
   clickAnalytics?: ClickAnalyticsInstrumentationConfig;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/web-vitals`. */
-  webVitals?: WebVitalsInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the Web Vitals preset. */
+  webVitals?: WebVitalsInstrumentationOptions;
 
-  /** Configuration for `@opentelemetry/browser-instrumentation/experimental/console`. */
-  console?: ConsoleInstrumentationConfig & { enabled?: boolean };
+  /** Configuration for the console preset. */
+  console?: ConsoleInstrumentationOptions;
 }
 
 /**

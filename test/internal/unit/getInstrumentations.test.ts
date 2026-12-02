@@ -6,6 +6,7 @@ import {
   createClickAnalyticsInstrumentation,
   getInstrumentations,
   type ClickAnalyticsInstrumentation,
+  type WebVitalsInstrumentationOptions,
 } from "../../../src/instrumentation/browserInstrumentation/index.js";
 import { adaptNativeInstrumentation } from "../../../src/instrumentation/browserInstrumentation/nativeInstrumentation.js";
 import type {
@@ -459,10 +460,18 @@ describe("getInstrumentations", () => {
     it("forwards navigation, user action, web vitals and errors settings", async () => {
       const applyCustomLogRecordData = (): void => {};
       const applyCustomAttributes = (): Record<string, never> => ({});
+      const webVitals: WebVitalsInstrumentationOptions = {
+        enabled: true,
+        includeRawAttribution: true,
+        reportAllChanges: true,
+        reportSoftNavs: true,
+        applyCustomLogRecordData,
+        sanitizeUrl: (url) => url.split("?")[0]!,
+      };
       const instrumentations = await getInstrumentations({
         navigation: { enabled: true, useNavigationApiIfAvailable: true },
         userAction: { enabled: true, autoCapturedActions: ["click"], applyCustomLogRecordData },
-        webVitals: { enabled: true, includeRawAttribution: true },
+        webVitals,
         errors: { enabled: true, applyCustomAttributes },
       });
 
@@ -479,11 +488,11 @@ describe("getInstrumentations", () => {
         ),
       ).toMatchObject({ autoCapturedActions: ["click"], applyCustomLogRecordData });
       expect(
-        configOf<{ includeRawAttribution?: boolean }>(
+        configOf<WebVitalsInstrumentationOptions>(
           instrumentations,
           "@opentelemetry/browser-instrumentation/web-vitals",
-        ).includeRawAttribution,
-      ).toBe(true);
+        ),
+      ).toMatchObject({ ...webVitals, enabled: false });
       expect(
         configOf<{ applyCustomAttributes?: unknown }>(
           instrumentations,

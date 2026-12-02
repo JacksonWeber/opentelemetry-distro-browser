@@ -8,6 +8,18 @@ export type {
   DependencyInstrumentationOptions,
   InstrumentationOptions,
 } from "../../types.js";
+export type {
+  ConsoleInstrumentationOptions,
+  ErrorsInstrumentationOptions,
+  FetchInstrumentationError,
+  FetchInstrumentationOptions,
+  NavigationInstrumentationOptions,
+  NavigationTimingInstrumentationOptions,
+  ResourceTimingInstrumentationOptions,
+  UserActionInstrumentationOptions,
+  WebVitalsInstrumentationOptions,
+  XhrInstrumentationOptions,
+} from "./options.js";
 export {
   BehaviorMapValidator,
   BehaviorValueValidator,

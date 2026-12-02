@@ -18,6 +18,8 @@ import type { FetchInstrumentation } from "@opentelemetry/browser-instrumentatio
 import {
   getInstrumentations,
   type DependencyInstrumentationOptions,
+  type FetchInstrumentationOptions,
+  type WebVitalsInstrumentationOptions,
 } from "@microsoft/opentelemetry-browser/instrumentations";
 import { createTelemetryDebugger } from "@microsoft/opentelemetry-browser/debug";
 import type { AzureMonitorSdkStatsOptions } from "@microsoft/opentelemetry-browser";
@@ -31,6 +33,16 @@ const dependencies: DependencyInstrumentationOptions = {
   enableResourceTiming: true,
 };
 void getInstrumentations({ dependencies });
+const fetchOptions: FetchInstrumentationOptions = { ignoreUrls: [/health/] };
+const webVitalsOptions: WebVitalsInstrumentationOptions = {
+  enabled: true,
+  applyCustomLogRecordData(record) {
+    record.body = "consumer";
+  },
+};
+void getInstrumentations({ fetch: fetchOptions, webVitals: webVitalsOptions });
+// @ts-expect-error Soft navigation reporting requires a boolean.
+void getInstrumentations({ webVitals: { reportSoftNavs: "true" } });
 void getInstrumentations({ navigationTiming: { enabled: true } });
 void getInstrumentations({ navigationTiming: { enabled: false } });
 // @ts-expect-error Navigation timing selection requires a boolean.

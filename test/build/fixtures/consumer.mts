@@ -27,7 +27,18 @@ import {
 } from "@microsoft/opentelemetry-browser/debug";
 import {
   getInstrumentations,
+  type ConsoleInstrumentationOptions,
   type DependencyInstrumentationOptions,
+  type ErrorsInstrumentationOptions,
+  type FetchInstrumentationError,
+  type FetchInstrumentationOptions,
+  type InstrumentationOptions,
+  type NavigationInstrumentationOptions,
+  type NavigationTimingInstrumentationOptions,
+  type ResourceTimingInstrumentationOptions,
+  type UserActionInstrumentationOptions,
+  type WebVitalsInstrumentationOptions,
+  type XhrInstrumentationOptions,
 } from "@microsoft/opentelemetry-browser/instrumentations";
 import type { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
 
@@ -61,6 +72,37 @@ export const dependencies: DependencyInstrumentationOptions = {
   enableResourceTiming: true,
 };
 void getInstrumentations({ dependencies });
+const presetOptions: InstrumentationOptions = {
+  fetch: {
+    ignoreUrls: [/health/],
+    applyCustomAttributesOnSpan(span, _request, result) {
+      if ("message" in result) {
+        const failure: FetchInstrumentationError = result;
+        span.setAttribute("error.message", failure.message);
+      }
+    },
+  } satisfies FetchInstrumentationOptions,
+  xhr: {
+    requestHook: (span, xhr) => {
+      span.setAttribute("xhr.state", xhr.readyState);
+    },
+  } satisfies XhrInstrumentationOptions,
+  console: { logMethods: ["warn"] } satisfies ConsoleInstrumentationOptions,
+  errors: {
+    applyCustomAttributes: (error) => ({ detail: String(error) }),
+  } satisfies ErrorsInstrumentationOptions,
+  navigation: { useNavigationApiIfAvailable: true } satisfies NavigationInstrumentationOptions,
+  navigationTiming: { enabled: true } satisfies NavigationTimingInstrumentationOptions,
+  resourceTiming: { initiatorTypes: ["img"] } satisfies ResourceTimingInstrumentationOptions,
+  userAction: { autoCapturedActions: ["click"] } satisfies UserActionInstrumentationOptions,
+  webVitals: {
+    reportAllChanges: true,
+    reportSoftNavs: true,
+  } satisfies WebVitalsInstrumentationOptions,
+};
+void getInstrumentations(presetOptions);
+// @ts-expect-error Only the preset's supported action names are accepted.
+void getInstrumentations({ userAction: { autoCapturedActions: ["scroll"] } });
 void getInstrumentations({ navigationTiming: { enabled: true } });
 void getInstrumentations({ navigationTiming: { enabled: false } });
 // @ts-expect-error Navigation timing only accepts the distribution's boolean selection flag.

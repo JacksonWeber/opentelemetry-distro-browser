@@ -30,6 +30,11 @@ first `enable()` call; the distribution bridges that lifecycle to its existing r
 An initialized native object cannot be rebound to a different handle. Construct a fresh instance
 for a later registration, and set native configuration before the first enable.
 
+The public browser preset option types are owned by the distribution and mapped to the pinned
+constructors. On upgrades, check existing settings, callback shapes and defaults; do not expose
+new upstream settings automatically. Direct native registration remains a pinned compatibility
+surface, separate from the preset options.
+
 ## Upgrade policy
 
 1. Upgrade an OpenTelemetry release cohort atomically. Do not update only one package from the

@@ -22,6 +22,9 @@ All notable changes to this package are documented in this file.
 
 ### Changed
 
+- Export distribution-owned TypeScript option types for the nine browser presets from
+  `@microsoft/opentelemetry-browser/instrumentations`. Existing settings, defaults, and runtime
+  behavior are unchanged.
 - Update to OpenTelemetry API 1.10.0 and SDK 3.1.1 with the stable Logs API and SDK.
   Use browser SDK 0.9.1 and browser instrumentations 0.12.1, and retain deferred per-instance
   registration through a native lifecycle bridge. Native objects lock providers and configuration
