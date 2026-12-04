@@ -642,6 +642,17 @@ context restores a valid authenticated cookie on initialization. User identity i
 cookies, not Web Storage. Session backups can also persist the anonymous ID in localStorage as
 `anonymousId` solely to validate session ownership.
 
+**Telemetry identity is not authentication.** `ai_authUser` stores the user ID and optional account ID
+your app supplies. This API does not extract passwords, tokens or application login cookies.
+The SDK uses these IDs to label spans and logs exported to your configured telemetry destinations,
+not to sign users in or grant access. The cookie's presence alone does not prove credential leakage.
+
+Your app is responsible for the IDs it supplies and any required consent and privacy notices.
+Use approved opaque IDs, not passwords, tokens, email addresses or other sensitive data.
+The cookie is readable by page scripts; URI encoding is not encryption, and identity values are not
+automatically redacted. Never use this cookie as proof of authentication. See the
+[privacy guidance](../PRIVACY.md) for application responsibilities and Microsoft's privacy statement.
+
 Authenticated cookies use `encodeURI(userId + optional '|' + accountId)` and are read with
 `decodeURI()` before splitting. With `storage.namePrefix` omitted, valid default Application Insights
 cookies retain identity and session continuity when switching SDKs within the same domain/path.
@@ -670,6 +681,10 @@ they start and logs when emitted; later identity changes are not retroactive.
 | `userContext.setAuthenticatedUserContext(userId, accountId?, storeInCookie?)` | Sets `user.id` and optional `user.account.id`. Omitting the account clears the previous account. IDs must be non-empty strings or a `TypeError` is thrown. `storeInCookie` defaults to `false`, removing any previous auth cookie while user context is enabled; `true` opts into a session cookie and may defer the write while cookie access is disabled. |
 | `userContext.clearAuthenticatedUserContext()`                                 | Clears this handle's authenticated identity and deletes its auth cookie, honoring cookie disablement/deferral. Does not change anonymous identity.                                                                                                                                                                                                          |
 | `userContext.setEnabled(enabled)`                                             | Changes identity persistence and anonymous-ID enrichment independently of `storage.enabled`, retaining in-memory authenticated identity. Disabling purges both identity cookies and pending writes even while cookie access is disabled. Re-enabling does not implicitly opt memory-only authentication into persistence.                                   |
+
+Calling `clearAuthenticatedUserContext()` does not delete or expire the anonymous-user cookie
+(`ai_user`) or session cookie (`ai_session`), reset their IDs, or reset their expiry timers.
+Their normal expiry rules still apply; clearing authenticated identity does not start a new visit.
 
 Cookies are shared within their configured prefix, domain and path, but each active handle keeps
 its own identity state. Update every active handle on sign-out. Starting with `userContext.enabled:
