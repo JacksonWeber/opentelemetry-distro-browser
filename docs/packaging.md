@@ -115,7 +115,7 @@ Every executable published entry point has absolute minified, gzip and Brotli bu
 | `.`                  |   180 kB | 56.5 kB | 49.5 kB |
 | `./instrumentations` | 84.25 kB | 31.5 kB |   28 kB |
 | `./debug`            |    16 kB |    6 kB |    5 kB |
-| `./snippet`          |     9 kB |    4 kB |  3.5 kB |
+| `./snippet`          |  9.75 kB | 4.25 kB | 3.75 kB |
 
 The generated JSON and Markdown reports show the measured values, ceilings and result for each
 entry point. During alpha releases, violations are report-only so the baselines can stabilize.
@@ -145,9 +145,10 @@ Corrective writes and their later retries now coordinate nested operations per c
 bounded follow-up recovery. The root and SDK ceilings include this recovery state and guards that
 reject stale cookie reads without invalidating reads when unrelated cookies change. The root and
 SDK browser budgets also account for the OpenTelemetry SDK 3 migration. The snippet
-allowance covers the embedded CDN integrity hash, diagnostic console-level validation and opt-in
-startup error capture. Neither the default inline snippet nor the CDN bundles include the early
-error queue. These ceilings reflect measured production minified, gzip, and Brotli output, with
+allowance covers the embedded CDN integrity hash, diagnostic console-level validation, opt-in
+startup error capture, explicit script nonces and Trusted Types policy generation. Neither the default
+inline snippet nor the CDN bundles include these optional loader steps. These ceilings reflect
+measured production minified, gzip, and Brotli output, with
 a small allowance for build variation. The blocking size gates remain enabled.
 
 Click Analytics is available only through the npm instrumentations entry, including its factory and
@@ -315,6 +316,23 @@ or rejects when the bundle fails to load, fails its integrity check or fails to 
 Content Security Policy, allow the snippet's hash or nonce and the CDN origin in `script-src`, and
 the Azure Monitor ingestion origin in `connect-src`.
 
+For a nonce-only `script-src`, pass the server's fresh per-response nonce as `nonce` when generating
+the snippet. Set the same nonce on the inline loader's `<script>` tag. Like `nt` in the Application
+Insights JS snippet, `nonce` sets the nonce on every injected bundle script, including CDN retries.
+Do not cache generated JavaScript containing a nonce across responses.
+
+For `require-trusted-types-for 'script'`, set `enableTrustedTypes: true` and allow `aiPolicy` in
+the page's `trusted-types` directive. To use another name, set `trustedTypesPolicyName` and allow
+that name instead. These correspond to `pl` and `pn` in Application Insights JS. The name alone
+does not enable the policy. Use a policy name that is not already in use on that page.
+The loader creates a policy for the exact configured HTTPS bundle URL, plus
+its backup URLs only when `cdnFallback` is enabled. A custom `src` must be absolute and contain
+no credentials. If policy creation is denied, initialization rejects without retrying as a
+string, and `reportLoadFailure` can report the failure. Browsers without Trusted Types load the
+bundle normally. The generator does not accept a live `ttp` policy object. Apps that must use
+one can load the bundle directly instead. Omitting these settings preserves the generated
+script and its CSP hash.
+
 `getSdkLoaderScript()` also accepts the JSON-serializable distribution options: `samplingPercentage`,
 `azureMonitor.disableBeacon`, `session`, `userContext`, `storage`, `redactQueryParams`, and the
 data-only `pageView` settings (`enabled`, `autoTrackPageVisitTime`, `redactedQueryParams`,
@@ -351,9 +369,9 @@ only when set, so the default snippet stays small:
 | `cdnFallback`       | `cr`                 | When the bundle fails to load, retries it from each backup host: `js.cdn.applicationinsights.io`, `js.cdn.monitor.azure.com`, `js0.` and `js2.` variants. Requires `src` on one of them or `js.monitor.azure.com`. |
 | `reportLoadFailure` | Load failure report  | After the last attempt fails, posts an `SDKLoadFailed` exception to the ingestion endpoint resolved from the connection string at generation time.                                                                 |
 
-Unlike the Application Insights loader, fallback and failure reporting are off by default. With
-`cdnFallback`, allow the backup hosts in `script-src`; with `reportLoadFailure`, the ingestion
-origin must already be allowed in `connect-src`.
+Unlike the Application Insights loader, fallback and failure reporting are off by default. If
+`script-src` authorizes scripts by host, allow the backup hosts when enabling `cdnFallback`.
+With `reportLoadFailure`, the ingestion origin must already be allowed in `connect-src`.
 
 `npm run test:integration` loads the prepared CDN bundle cross-origin into a plain HTML page
 through the built snippet, under such a policy, in Chromium, Firefox, and WebKit. It verifies that

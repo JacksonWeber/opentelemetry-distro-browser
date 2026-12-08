@@ -28,6 +28,7 @@ export interface SdkLoaderConfig {
     readonly diagnostics?: {
         readonly consoleLogLevel?: DiagLogLevel;
     };
+    readonly enableTrustedTypes?: boolean;
     readonly instrumentationOptions?: {
         readonly [name in SdkLoaderInstrumentationName]?: SdkLoaderJsonObject & {
             readonly enabled?: boolean;
@@ -36,6 +37,7 @@ export interface SdkLoaderConfig {
     readonly integrity?: string;
     readonly loadDelay?: number;
     readonly namePrefix?: string;
+    readonly nonce?: string;
     readonly pageView?: {
         readonly enabled?: boolean;
         readonly autoTrackPageVisitTime?: boolean;
@@ -61,6 +63,7 @@ export interface SdkLoaderConfig {
         readonly enabled?: boolean;
         readonly namePrefix?: string;
     };
+    readonly trustedTypesPolicyName?: string;
     readonly userContext?: {
         readonly enabled?: boolean;
     };

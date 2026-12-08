@@ -786,6 +786,13 @@ it.each([
   ["cdnFallback", "yes", "a boolean when provided"],
   ["cdnFallback", true, undefined],
   ["reportLoadFailure", 1, "a boolean when provided"],
+  ["nonce", true, "a non-empty string when provided"],
+  ["enableTrustedTypes", "true", "a boolean when provided"],
+  ...["", "default", "bad name", "*", true].map((name): [string, unknown, string] => [
+    "trustedTypesPolicyName",
+    name,
+    "a valid non-default policy name",
+  ]),
   ["crossOrigin", 1, "a string when provided"],
 ])("rejects invalid %s %#", (name, value, expected) => {
   const message =
@@ -970,7 +977,9 @@ it("accepts JSON objects with a null prototype and undefined members", () => {
 it("leaves loader extras out of the default loader", () => {
   const generated = getSdkLoaderScript({ connectionString: "connection" });
 
-  expect(generated).not.toMatch(/setTimeout|fallbackHosts|loadFailureReport|fetch\(/);
+  expect(generated).not.toMatch(
+    /setTimeout|fallbackHosts|loadFailureReport|fetch\(|nonce|trustedTypes/i,
+  );
   expect(generated).toContain("}l(c.src)})})(window,document,");
 });
 
@@ -1045,6 +1054,78 @@ const interceptCdnScripts = (
 };
 
 const cdnPath = "/next/otel/opentelemetry-browser.0.0.0-alpha.0.min.js";
+
+it("does not substitute a built-in policy for a caller's live ttp policy", () => {
+  const config = {
+    connectionString: "connection",
+    enableTrustedTypes: true,
+    ttp: { createScriptURL: vi.fn() },
+  };
+  expect(() => getSdkLoaderScript(config)).toThrow("SdkLoaderConfig.ttp must be omitted");
+});
+
+it("loads a custom HTTPS bundle without a policy when Trusted Types is unavailable", async () => {
+  const src = "https://js.example.test/custom.js";
+  const cdn = interceptCdnScripts("js.example.test");
+  vi.stubGlobal("trustedTypes", undefined);
+  try {
+    const { inlineScript, initialization } = executeLoader({
+      src,
+      connectionString: "connection",
+      enableTrustedTypes: true,
+    });
+    await expect(initialization).resolves.toEqual({ loaded: src });
+    inlineScript.remove();
+  } finally {
+    cdn.restore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["/sdk.js", "http://example.test/sdk.js", "https://user@example.test/sdk.js"])(
+  "rejects %s instead of trusting an ambiguous or insecure bundle URL",
+  (src) => {
+    expect(() =>
+      getSdkLoaderScript({ connectionString: "connection", src, enableTrustedTypes: true }),
+    ).toThrow("an absolute HTTPS URL without credentials");
+  },
+);
+
+it.each([false, true])("trusts only exact bundle URLs with cdnFallback=%s", async (cdnFallback) => {
+  const src = `https://js.monitor.azure.com${cdnPath}`;
+  const backup = `https://js.cdn.applicationinsights.io${cdnPath}`;
+  const cdn = interceptCdnScripts("js.monitor.azure.com");
+  const createPolicy = vi.fn(
+    (_name: string, rules: { createScriptURL(url: string): string }) => rules,
+  );
+  vi.stubGlobal("trustedTypes", { createPolicy });
+  try {
+    const { inlineScript, initialization } = executeLoader({
+      src,
+      connectionString: "connection",
+      enableTrustedTypes: true,
+      trustedTypesPolicyName: "otel",
+      cdnFallback,
+    });
+    await initialization;
+    inlineScript.remove();
+    const [name, policy] = createPolicy.mock.calls[0];
+    expect(name).toBe("otel");
+    expect(policy.createScriptURL(src)).toBe(src);
+    for (const other of [
+      src + "?different",
+      new URL("/other.js", src).href,
+      "https://other.test" + cdnPath,
+    ]) {
+      expect(() => policy.createScriptURL(other)).toThrow(TypeError);
+    }
+    if (cdnFallback) expect(policy.createScriptURL(backup)).toBe(backup);
+    else expect(() => policy.createScriptURL(backup)).toThrow(TypeError);
+  } finally {
+    cdn.restore();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("retries the bundle from backup CDN hosts", async () => {
   const cdn = interceptCdnScripts("js0.cdn.applicationinsights.io");

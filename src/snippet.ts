@@ -31,6 +31,15 @@ export interface SdkLoaderConfig {
   readonly crossOrigin?: string;
   /** Overrides the built-in integrity hash for the default URL, or supplies one for a custom URL. */
   readonly integrity?: string;
+  /** CSP nonce value applied to the injected bundle script, including CDN retries. */
+  readonly nonce?: string;
+  /**
+   * Enables the loader's Trusted Types policy when the browser supports it. The policy accepts
+   * only the configured absolute HTTPS bundle URL and its enabled CDN fallback URLs.
+   */
+  readonly enableTrustedTypes?: boolean;
+  /** Policy name to allow in `trusted-types` when `enableTrustedTypes` is true. Defaults to `aiPolicy`. */
+  readonly trustedTypesPolicyName?: string;
   /**
    * Milliseconds to wait before adding the bundle's script element, like the Application
    * Insights loader's `ld`. Omit to add it immediately.
@@ -408,19 +417,40 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     check(isObject(value), path, `a JSON object ${optional}`);
     checkField((value as { enabled?: boolean }).enabled, `${path}.enabled`, "boolean");
   }
-  const { loadDelay, cdnFallback, reportLoadFailure } = config;
+  const {
+    loadDelay,
+    cdnFallback,
+    reportLoadFailure,
+    nonce,
+    enableTrustedTypes,
+    trustedTypesPolicyName,
+  } = config;
   checkField(loadDelay, "loadDelay", "number");
   checkField(cdnFallback, "cdnFallback", "boolean");
   checkField(reportLoadFailure, "reportLoadFailure", "boolean");
-  let host = "";
-  let href = src;
+  checkField(nonce, "nonce", "string");
+  checkField(enableTrustedTypes, "enableTrustedTypes", "boolean");
+  check(!enableTrustedTypes || !("ttp" in config) || config.ttp === undefined, "ttp", "omitted");
+  check(
+    trustedTypesPolicyName === undefined ||
+      (typeof trustedTypesPolicyName === "string" &&
+        trustedTypesPolicyName !== "default" &&
+        /^[a-zA-Z0-9#=_/@.%-]+$/.test(trustedTypesPolicyName)),
+    "trustedTypesPolicyName",
+    "a valid non-default policy name",
+  );
+  let url: URL | undefined;
   try {
-    const url = new URL(src);
-    if (url.protocol === "https:") host = url.hostname.replace(/\.$/, "");
-    href = url.href;
+    url = new URL(src);
   } catch {
     // Not an absolute URL, so not a CDN host.
   }
+  const host = url?.protocol === "https:" ? url.hostname.replace(/\.$/, "") : "";
+  check(
+    !enableTrustedTypes || (url?.protocol === "https:" && !url.username && !url.password),
+    "src",
+    "an absolute HTTPS URL without credentials when Trusted Types is enabled",
+  );
   check(
     !cdnFallback || cdnHosts.includes(host),
     "src",
@@ -436,7 +466,9 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
   // `cfg` is passed to `useMicrosoftOpenTelemetry` as is; undefined options are dropped.
   const serialized = inlineJson({
     // Fallback rewrites the authority of the canonical URL the browser would request.
-    src: cdnFallback ? href : src,
+    src: (cdnFallback || enableTrustedTypes) && url ? url.href : src,
+    nt: nonce,
+    pn: enableTrustedTypes ? (trustedTypesPolicyName ?? "aiPolicy") : undefined,
     crossOrigin: config.crossOrigin ?? "anonymous",
     integrity: config.integrity ?? (src === defaultSrc ? DEFAULT_CDN_INTEGRITY : undefined),
     cfg: {
@@ -484,12 +516,27 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
     },
   });
   // Optional loader steps are emitted only when configured, keeping the default snippet small.
+  const withBackupHost = (url: string) => `${url}.replace(/\\/\\/[^/]+/,"//"+h)`;
   const fallback = cdnFallback
-    ? 'var h=c.fallbackHosts.shift();if(h){try{l(u.replace(/\\/\\/[^/]+/,"//"+h))}catch(x){reject(x)}return}'
+    ? `var h=c.fallbackHosts.shift();if(h){try{l(${withBackupHost("u")})}catch(x){reject(x)}return}`
     : "";
   const reportFailure = report
     ? 'try{var r=c.loadFailureReport,e=r.envelope;e.time=new Date().toISOString();try{var p=new URL(u,d.baseURI);p.username=p.password=p.search=p.hash="";e.data.baseData.exceptions[0].message+=p.href}catch(x){}fetch(r.url,{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify([e])}).catch(function(){})}catch(x){}'
     : "";
+  const applyNonce = nonce ? "s.nonce=c.nt;" : "";
+  const allowedBackups = cdnFallback
+    ? `,...c.fallbackHosts.map(h=>${withBackupHost("c.src")})`
+    : "";
+  const policySetup = enableTrustedTypes
+    ? `var policy,urls=[c.src${allowedBackups}];function fail(u,reason){${reportFailure}reject(reason)}`
+    : "";
+  const setSource = enableTrustedTypes
+    ? 'try{policy??=w.trustedTypes?.createPolicy(c.pn,{createScriptURL(v){if(!urls.includes(v))throw new TypeError("Unexpected bundle URL");return v}});s.src=policy?policy.createScriptURL(u):u}catch(e){fail(u,e);return}'
+    : "s.src=u;";
+  const loadError = `new Error("${loadFailure}"+u)`;
+  const rejectLoad = enableTrustedTypes
+    ? `fail(u,${loadError})`
+    : `${reportFailure}reject(${loadError})`;
   const start =
     loadDelay === undefined
       ? "l(c.src)"
@@ -514,5 +561,5 @@ export function getSdkLoaderScript(config: SdkLoaderConfig): string {
       'else for(var [item,p] of q)try{emit(item,p===page())}catch{warn("startup error replay failed")}}return h})' +
       '.finally(()=>{listen("removeEventListener",true);q.length=0;emit=null})'
     : "";
-  return `!(function(w,d,c){${buffer}w.microsoftOpenTelemetry=new Promise(function(resolve,reject){function l(u){var s=d.createElement("script");s.src=u;s.crossOrigin=c.crossOrigin;if(c.integrity)s.integrity=c.integrity;s.onload=function(){var sdk=w.Microsoft&&w.Microsoft.OpenTelemetry;if(!sdk||typeof sdk.useMicrosoftOpenTelemetry!=="function"){reject(new Error("OpenTelemetry browser bundle did not expose Microsoft.OpenTelemetry"));return}Promise.resolve().then(function(){return typeof sdk.getInstrumentations==="function"?sdk.getInstrumentations(c.instrumentationOptions${handoff}):[]}).then(function(i){var o=c.cfg;o.instrumentations=i;if(c.resourceAttributes)o.resource=sdk.resourceFromAttributes(c.resourceAttributes);return sdk.useMicrosoftOpenTelemetry(o)}).then(resolve,reject)};s.onerror=function(){${fallback}${reportFailure}reject(new Error("${loadFailure}"+u))};d.head.appendChild(s)}${listen}${start}})${finish}})(window,document,${serialized});`;
+  return `!(function(w,d,c){${buffer}w.microsoftOpenTelemetry=new Promise(function(resolve,reject){${policySetup}function l(u){var s=d.createElement("script");${applyNonce}${setSource}s.crossOrigin=c.crossOrigin;if(c.integrity)s.integrity=c.integrity;s.onload=function(){var sdk=w.Microsoft&&w.Microsoft.OpenTelemetry;if(!sdk||typeof sdk.useMicrosoftOpenTelemetry!=="function"){reject(new Error("OpenTelemetry browser bundle did not expose Microsoft.OpenTelemetry"));return}Promise.resolve().then(function(){return typeof sdk.getInstrumentations==="function"?sdk.getInstrumentations(c.instrumentationOptions${handoff}):[]}).then(function(i){var o=c.cfg;o.instrumentations=i;if(c.resourceAttributes)o.resource=sdk.resourceFromAttributes(c.resourceAttributes);return sdk.useMicrosoftOpenTelemetry(o)}).then(resolve,reject)};s.onerror=function(){${fallback}${rejectLoad}};d.head.appendChild(s)}${listen}${start}})${finish}})(window,document,${serialized});`;
 }

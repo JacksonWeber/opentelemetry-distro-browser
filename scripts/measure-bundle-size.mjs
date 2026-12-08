@@ -35,9 +35,9 @@ export const entryPointBudgets = {
   // The generator validates its options and assembles optional loader steps. It runs where the
   // page is rendered; the snippet it emits only contains the steps a page enables.
   "./snippet": {
-    rawBytes: 9 * 1024,
-    gzipBytes: 4 * 1024,
-    brotliBytes: 3.5 * 1024,
+    rawBytes: 9.75 * 1024,
+    gzipBytes: 4.25 * 1024,
+    brotliBytes: 3.75 * 1024,
   },
 };
 

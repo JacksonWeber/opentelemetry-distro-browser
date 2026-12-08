@@ -29,17 +29,23 @@ export const loadSnippetPage = defineBrowserCommand(
     try {
       // Keep the generated URL and integrity intact. Only substitute the CDN response.
       const file = `opentelemetry-browser.${OPENTELEMETRY_BROWSER_VERSION}.min.js`;
-      await snippetPage.route("https://js.monitor.azure.com/**", async (route) => {
-        if (route.request().url() !== `https://js.monitor.azure.com/next/otel/${file}`) {
-          return route.abort();
-        }
-        const bytes = await readFile(new URL(`../../cdn/${file}`, import.meta.url));
-        const tampered = new URL(pageUrl).searchParams.get("scenario") === "tampered";
-        return route.fulfill({
-          headers: { "access-control-allow-origin": "*", "content-type": "text/javascript" },
-          body: tampered ? Buffer.concat([bytes, Buffer.from("\n// modified\n")]) : bytes,
-        });
-      });
+      const scenario = new URL(pageUrl).searchParams.get("scenario");
+      const host =
+        scenario === "policy-fallback" ? "js.cdn.applicationinsights.io" : "js.monitor.azure.com";
+      await snippetPage.route(
+        /^https:\/\/(?:js\.monitor\.azure\.com|js[02]?\.cdn\.(?:applicationinsights\.io|monitor\.azure\.com))\//,
+        async (route) => {
+          if (route.request().url() !== `https://${host}/next/otel/${file}`) {
+            return route.abort();
+          }
+          const bytes = await readFile(new URL(`../../cdn/${file}`, import.meta.url));
+          const tampered = scenario === "tampered";
+          return route.fulfill({
+            headers: { "access-control-allow-origin": "*", "content-type": "text/javascript" },
+            body: tampered ? Buffer.concat([bytes, Buffer.from("\n// modified\n")]) : bytes,
+          });
+        },
+      );
       await snippetPage.route(SDK_STATS_ENDPOINT, (route) =>
         route.fulfill({
           status: route.request().method() === "OPTIONS" ? 204 : 200,

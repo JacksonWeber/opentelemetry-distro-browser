@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
@@ -320,6 +320,10 @@ async function writeSnippetPage(
   const ingestionEndpoint = required(parameters, "ingestionEndpoint");
   const runId = required(parameters, "runId");
   const scenario = parameters.get("scenario") ?? "valid";
+  const nonceOnly = ["policy-fallback", "nonce-omitted", "nonce-mismatch"].includes(scenario);
+  const enforceTypes = ["policy-fallback", "policy-denied", "policy-omitted"].includes(scenario);
+  const nonce = nonceOnly ? randomBytes(16).toString("base64") : undefined;
+  const nonceAttribute = nonce ? ` nonce="${nonce}"` : "";
 
   const { version } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8")) as {
     version: string;
@@ -337,6 +341,19 @@ async function writeSnippetPage(
       "InstrumentationKey=00000000-0000-0000-0000-000000000000;" +
       `IngestionEndpoint=${ingestionEndpoint}`,
     ...(scenario === "reported" && { loadDelay: 10, reportLoadFailure: true }),
+    ...(scenario === "policy-fallback" && {
+      nonce,
+      enableTrustedTypes: true,
+      loadDelay: 10,
+      cdnFallback: true,
+    }),
+    ...(scenario === "nonce-mismatch" && { nonce: "wrongNonce" }),
+    ...(scenario === "policy-omitted" && { trustedTypesPolicyName: "aiPolicy" }),
+    ...(scenario === "policy-denied" && {
+      enableTrustedTypes: true,
+      trustedTypesPolicyName: "not-permitted",
+      reportLoadFailure: true,
+    }),
     ...(scenario === "configured" && {
       instrumentationOptions: { errors: { enabled: true } },
       resourceAttributes: { "service.name": "cdn-snippet-service", "service.version": "1.2.3" },
@@ -407,7 +424,7 @@ for (let i = 0; i < 19; i++) {
 }).then(function () {
   document.body.dataset.state = "ready";
 }, function (error) {
-  document.body.dataset.state = "failed: " + error.message;
+  document.body.dataset.state = "failed: " + (error instanceof TypeError ? "TypeError: " : "") + error.message;
 });`;
 
   const hash = (script: string): string =>
@@ -416,7 +433,10 @@ for (let i = 0; i < 19; i++) {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": [
       "default-src 'none'",
-      `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin} https://js.monitor.azure.com`,
+      nonce
+        ? `script-src 'nonce-${nonce}'`
+        : `script-src ${hash(snippet)} ${hash(application)} ${cdnOrigin} https://js.monitor.azure.com`,
+      ...(enforceTypes ? ["require-trusted-types-for 'script'", "trusted-types aiPolicy"] : []),
       `connect-src ${new URL(ingestionEndpoint).origin} ${new URL(SDK_STATS_ENDPOINT).origin}`,
     ].join("; "),
   });
@@ -425,10 +445,10 @@ for (let i = 0; i < 19; i++) {
   <head>
     <meta charset="utf-8" />
     <title>CDN snippet test</title>
-    <script>${snippet}</script>
+    <script${nonceAttribute}>${snippet}</script>
   </head>
   <body>
-    <script>${application}</script>
+    <script${nonceAttribute}>${application}</script>
   </body>
 </html>
 `);

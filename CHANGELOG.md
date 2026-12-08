@@ -6,6 +6,8 @@ All notable changes to this package are documented in this file.
 
 ### Fixed
 
+- Support nonce-only CSP and Trusted Types in the CDN loader with `nonce`, `enableTrustedTypes`
+  and `trustedTypesPolicyName`. The default generated snippet is unchanged.
 - Verify the default CDN bundle automatically with a build-time integrity hash. Custom loader
   URLs still use only caller-supplied integrity metadata.
 - Release owned trace and log globals when first initialization fails, including failures in

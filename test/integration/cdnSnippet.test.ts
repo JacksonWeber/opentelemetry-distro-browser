@@ -5,7 +5,17 @@ import { commands } from "vitest/browser";
 import { expect, inject, it } from "vitest";
 
 const openSnippetPage = async (
-  scenario: "valid" | "configured" | "tampered" | "missing" | "reported",
+  scenario:
+    | "valid"
+    | "configured"
+    | "tampered"
+    | "missing"
+    | "reported"
+    | "policy-fallback"
+    | "nonce-omitted"
+    | "nonce-mismatch"
+    | "policy-denied"
+    | "policy-omitted",
 ) => {
   const runId = crypto.randomUUID();
   const ingestionEndpoint = `${inject("ingestionEndpoint")}${encodeURIComponent(runId)}`;
@@ -148,6 +158,45 @@ it.each([
   expect(state).toMatch(/^failed: OpenTelemetry browser bundle failed to load: /);
   await expect(fetch(captureUrl).then((response) => response.json())).resolves.toEqual([]);
 });
+
+it("initializes on the backup CDN under nonce-only CSP and Trusted Types after a delay", async () => {
+  const { state, diagnostics } = await openSnippetPage("policy-fallback");
+  expect(state, diagnostics.join("\n")).toBe("ready");
+});
+
+it.each(["nonce-omitted", "nonce-mismatch"] as const)(
+  "cannot load under nonce-only CSP without the correct explicit nonce (%s)",
+  async (scenario) => {
+    const { state } = await openSnippetPage(scenario);
+    expect(state).toMatch(/^failed: OpenTelemetry browser bundle failed to load:/);
+  },
+);
+
+it.skipIf(!("trustedTypes" in window))(
+  "does not enable Trusted Types when only the policy name is provided",
+  async () => {
+    const { state } = await openSnippetPage("policy-omitted");
+    expect(state).toMatch(/^failed: TypeError: .+/);
+  },
+);
+
+it.skipIf(!("trustedTypes" in window))(
+  "rejects a denied policy and sends exactly one load failure",
+  async () => {
+    const { state, captureUrl } = await openSnippetPage("policy-denied");
+    expect(state).toMatch(/^failed: TypeError: .+/);
+    const envelopes = await waitForEnvelopes(captureUrl, (captured) => captured.length > 0);
+    expect(envelopes).toEqual([
+      expect.objectContaining({
+        data: expect.objectContaining({
+          baseData: expect.objectContaining({
+            exceptions: [expect.objectContaining({ typeName: "SDKLoadFailed" })],
+          }),
+        }),
+      }),
+    ]);
+  },
+);
 
 it("reports a missing bundle to Azure Monitor when reportLoadFailure is set", async () => {
   const { state, captureUrl } = await openSnippetPage("reported");
