@@ -198,8 +198,11 @@ Release channels (`alpha`, `beta`, `rc` or stable) never add a CDN subdirectory 
 the destination. Each module (`opentelemetry-browser` and `opentelemetry-browser-instrumentations`) is
 published as `min.js` and `js` (IIFE), and `umd.min.js` and `umd.js` (UMD), each with its source
 map, plus `<module>.<version>.integrity.json`. The integrity file lists every file's CDN URL and
-its SHA-256, SHA-384 and SHA-512 Subresource Integrity values. `<module>.<version>.size.svg` is a
-badge showing the minified and gzip size of that module's `min.js` bundle.
+its SHA-256, SHA-384 and SHA-512 Subresource Integrity values. Each default `min.js` bundle has
+two badges: `<module>.<version>.min.js.svg` shows its size in KiB and
+`<module>.<version>.min.js.gzip.svg` shows its size after gzip compression at level 9.
+For releases published with a single `.size.svg` badge, use the publishing tools from that
+release's tag to verify or activate its original files.
 
 `npm run build` prepares these files in `cdn/` from the same `dist/browser` bundles, renaming only
 the source map references. `npm run cdn:publish -- --account <storage-account>` uploads them with

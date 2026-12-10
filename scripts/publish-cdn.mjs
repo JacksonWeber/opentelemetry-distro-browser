@@ -47,7 +47,7 @@ export async function runCdnCommand(command) {
 
 const usage = `Usage: npm run cdn:publish -- --account <storage-account> [--container cdn] [--destination next|public] [--dry-run]
 
-Uploads the files prepared in cdn/ by \`npm run build\` to
+Uploads the bundles, source maps, minified and gzip size badges, and integrity files prepared by \`npm run build\` to
 <container>/next/otel/ (default) or <container>/scripts/otel/ (--destination public).
 Next alias activation requires an explicit --destination next.
 Full versioned filenames and immutable caching are preserved. Existing files are never overwritten;

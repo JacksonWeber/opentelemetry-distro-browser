@@ -502,7 +502,7 @@ test("next major aliases advance within a major; public aliases change only on p
     azure.verify({ ...beta1, destination: "public", major: true, remoteOnly: true, log: () => {} }),
     /version 0\.1\.0-beta\.2, expected 0\.1\.0-beta\.1/,
   );
-  assert.equal(aliases.length, 20);
+  assert.equal(aliases.length, getCdnUploads(beta2.version, "public").length);
   for (const alias of aliases) {
     assert.deepEqual(azure.blobs.get(`cdn/${alias.blob}`).bytes, alias.bytes);
     if (alias.file.endsWith(".js")) {
@@ -526,7 +526,7 @@ test("next major aliases advance within a major; public aliases change only on p
   );
   assert.ok(aliasWrites.some((args) => args.includes("--if-none-match")));
   assert.ok(aliasWrites.some((args) => args.includes("--if-match")));
-  const lastBatch = aliasWrites.slice(-20);
+  const lastBatch = aliasWrites.slice(-aliases.length);
   assert.ok(
     lastBatch
       .slice(-2)
@@ -546,7 +546,10 @@ test("storage-only promotion uses the requested release, not package.json or cur
     destination: "public",
     fromStorage: true,
   });
-  assert.equal(azure.calls.filter((args) => args[2] === "download").length, 20);
+  assert.equal(
+    azure.calls.filter((args) => args[2] === "download").length,
+    getCdnUploads(beta.version, "public").length,
+  );
   assert.match(
     azure.blobs.get("cdn/scripts/otel/opentelemetry-browser.0.min.js").bytes.toString(),
     /0\.1\.0-beta\.2/,
@@ -714,7 +717,7 @@ test("activation validates versions/destinations; dry-run is offline; tst stays 
     verify: offline,
     log: (line) => logs.push(line),
   });
-  assert.equal(logs.length, 20);
+  assert.equal(logs.length, getCdnAliasUploads("0.1.0-beta.2", "public").length);
   assert.ok(
     logs.every((line) => line.includes("/scripts/otel/") && !line.includes(".0.1.0-beta.2.")),
   );
@@ -1115,6 +1118,6 @@ test("the verification CLI reports the overridden full version it actually audit
   });
   const [status] = await once(child, "close");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.endsWith(`Verified 20 CDN files for ${selectedVersion}.\n`), stdout);
+  assert.ok(stdout.endsWith(`Verified ${files.size} CDN files for ${selectedVersion}.\n`), stdout);
   assert.ok(!stdout.includes(`CDN files for ${packageVersion}.`));
 });

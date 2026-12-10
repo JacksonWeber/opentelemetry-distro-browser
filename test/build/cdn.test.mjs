@@ -13,6 +13,7 @@ import { basename, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
+import { gzipSync } from "node:zlib";
 import {
   cacheControl,
   cdnDirectory,
@@ -21,7 +22,6 @@ import {
   getCdnChannel,
   getCdnPath,
   getCdnUrl,
-  getSizeBadgeMessage,
   modules,
   prepareCdn,
   prepareCdnAliases,
@@ -57,7 +57,7 @@ for (const [destination, path] of [
     const beta = "0.1.0-beta.1";
     const uploads = getCdnUploads(beta, destination);
     assert.equal(getCdnPath(beta, destination), path);
-    assert.equal(uploads.length, 20);
+    assert.equal(uploads.length, 22);
     assert.deepEqual(
       uploads.map(({ file }) => file),
       getCdnUploads(beta).map(({ file }) => file),
@@ -240,7 +240,7 @@ for (const [destination, path] of [
       dryRun: true,
       run: () => assert.fail("dry-run must not call Azure"),
     });
-    assert.equal(logs.length, 20);
+    assert.equal(logs.length, getCdnUploads(version, destination).length);
     assert.ok(logs.every((line) => line.includes(`/${path}/`)));
     let uploads = 0;
     await publishCdn({
@@ -252,7 +252,7 @@ for (const [destination, path] of [
         return { status: 0, stdout: "", stderr: "" };
       },
     });
-    assert.equal(uploads, 20);
+    assert.equal(uploads, getCdnUploads(version, destination).length);
     assert.match(logs.at(-1), /Skipped public CDN verification.*tst/);
 
     const cli = spawnSync(
@@ -410,7 +410,7 @@ test("the production beta bundles produce major aliases with only source map ref
   const major = version.split(".")[0];
   for (const destination of ["next", "public"]) {
     const aliases = await prepareCdnAliases(version, cdnDirectory, destination);
-    assert.equal(aliases.length, 20);
+    assert.equal(aliases.length, getCdnUploads(version, destination).length);
     for (const artifact of getCdnArtifacts(version)) {
       const file = artifact.file.replace(`.${version}.`, `.${major}.`);
       const alias = aliases.find((alias) => alias.file === file);
@@ -432,15 +432,32 @@ test("the production beta bundles produce major aliases with only source map ref
   }
 });
 
-test("publishes a size badge for each default CDN bundle", async () => {
-  for (const badge of getCdnBadges(version)) {
-    const bytes = await readFile(resolve(cdnDirectory, badge.bundle));
-    const message = getSizeBadgeMessage(bytes);
-    assert.match(message, /^\d+\.\d KiB \/ \d+\.\d KiB gzip$/);
-    assert.equal(
-      await readFile(resolve(cdnDirectory, badge.file), "utf8"),
-      renderBadge("size", message),
-    );
+test("publishes separate minified and gzip badges measured from each versioned and alias bundle", async () => {
+  const aliases = new Map(
+    (await prepareCdnAliases(version, cdnDirectory, "public")).map(({ file, bytes }) => [
+      file,
+      bytes,
+    ]),
+  );
+  for (const module of modules) {
+    for (const [fileVersion, read] of [
+      [version, (file) => readFile(resolve(cdnDirectory, file))],
+      [version.split(".")[0], (file) => aliases.get(file)],
+    ]) {
+      const bundle = `${module}.${fileVersion}.min.js`;
+      const bytes = await read(bundle);
+      for (const [suffix, label, size] of [
+        [".svg", "minified", bytes.byteLength],
+        [".gzip.svg", "gzip", gzipSync(bytes, { level: 9 }).byteLength],
+      ]) {
+        const file = `${bundle}${suffix}`;
+        assert.equal(
+          (await read(file)).toString(),
+          renderBadge(label, `${(size / 1024).toFixed(1)} KiB`),
+          file,
+        );
+      }
+    }
   }
   assert.match(renderBadge("a&b", "<1>"), /aria-label="a&#38;b: &#60;1&#62;"/);
 });
@@ -592,14 +609,19 @@ test("the default CDN bundle carries supported instrumentations without loading 
 
 test("publishes immutable files without overwriting and uploads integrity files last", async () => {
   const uploads = getCdnUploads(version);
-  assert.equal(uploads.length, getCdnArtifacts(version).length * 2 + modules.length * 2);
+  assert.equal(uploads.length, getCdnArtifacts(version).length * 2 + modules.length * 3);
   for (const upload of uploads.slice(-modules.length)) {
     assert.match(upload.file, /\.integrity\.json$/);
   }
+  const badges = uploads.filter(({ file }) => file.endsWith(".svg"));
   assert.deepEqual(
-    uploads.filter(({ file }) => file.endsWith(".svg")).map(({ contentType }) => contentType),
-    modules.map(() => "image/svg+xml; charset=utf-8"),
+    badges.map(({ file }) => file),
+    modules.flatMap((module) => [
+      `${module}.${version}.min.js.svg`,
+      `${module}.${version}.min.js.gzip.svg`,
+    ]),
   );
+  assert.ok(badges.every(({ contentType }) => contentType === "image/svg+xml; charset=utf-8"));
   assert.ok(uploads.every(({ blob }) => blob.startsWith("next/otel/")));
 
   const calls = [];
@@ -732,7 +754,8 @@ test("verifies published CDN headers, bytes and integrity hashes", async (t) => 
   };
   await assert.rejects(verifyCdn({ ...options, remoteOnly: true }), (error) => {
     assert.match(error.message, new RegExp(`${bundle}\\.map: Access-Control-Allow-Origin`));
-    assert.match(error.message, /\.size\.svg: Cache-Control public, max-age=300/);
+    assert.match(error.message, /\.min\.js\.svg: Cache-Control public, max-age=300/);
+    assert.match(error.message, /\.min\.js\.gzip\.svg: Cache-Control public, max-age=300/);
     assert.match(error.message, new RegExp(`integrity\\.json: sha256 does not match .*/${bundle}`));
     assert.doesNotMatch(error.message, /differs from the local build/);
     return true;

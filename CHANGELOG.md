@@ -22,6 +22,8 @@ All notable changes to this package are documented in this file.
 
 ### Changed
 
+- Replace the combined CDN size badge with separate `.min.js.svg` and `.min.js.gzip.svg` badges
+  for the SDK and instrumentations, including their major-version aliases.
 - Declare `enabled` directly on `ClickAnalyticsInstrumentationConfig` instead of inheriting it
   from OpenTelemetry's instrumentation package.
 - Export distribution-owned TypeScript option types for the nine browser presets from

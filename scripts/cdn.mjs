@@ -107,10 +107,8 @@ export async function prepareCdnAliases(version, directory, destination) {
     };
     integrityFiles.set(integrityFile, json);
   }
-  for (const badge of getCdnBadges(version)) {
-    const file = badge.file.replace(`.${version}.`, `.${major}.`);
-    const bundle = badge.bundle.replace(`.${version}.`, `.${major}.`);
-    files.set(file, Buffer.from(renderBadge("size", getSizeBadgeMessage(files.get(bundle)))));
+  for (const { file, bundle, gzip } of getCdnBadges(major)) {
+    files.set(file, Buffer.from(renderSizeBadge(files.get(bundle), gzip)));
   }
   for (const [file, json] of integrityFiles) {
     files.set(file, Buffer.from(`${JSON.stringify(json, null, 2)}\n`));
@@ -118,13 +116,15 @@ export async function prepareCdnAliases(version, directory, destination) {
   return uploads.map((upload) => ({ ...upload, bytes: files.get(upload.file) }));
 }
 
-/** Size badge for each module's default (`min.js`) bundle, published next to it. */
+/** Minified and gzip size badges for each module's default CDN bundle. */
 export const getCdnBadges = (version) =>
-  modules.map((module) => ({
-    module,
-    bundle: `${module}.${version}.min.js`,
-    file: `${module}.${version}.size.svg`,
-  }));
+  modules.flatMap((module) => {
+    const bundle = `${module}.${version}.min.js`;
+    return [
+      { bundle, file: `${bundle}.svg`, gzip: false },
+      { bundle, file: `${bundle}.gzip.svg`, gzip: true },
+    ];
+  });
 
 export function getContentType(file) {
   if (file.endsWith(".js")) return "text/javascript; charset=utf-8";
@@ -173,10 +173,9 @@ export async function readCdnFile(version, file, directory = cdnDirectory, desti
   return Buffer.from(`${JSON.stringify(json, null, 2)}\n`);
 }
 
-/** Formats the minified and gzip size of a bundle as the badge message. */
-export function getSizeBadgeMessage(bytes) {
-  const kib = (value) => `${(value / 1024).toFixed(1)} KiB`;
-  return `${kib(bytes.byteLength)} / ${kib(gzipSync(bytes, { level: 9 }).byteLength)} gzip`;
+function renderSizeBadge(bytes, gzip) {
+  const size = gzip ? gzipSync(bytes, { level: 9 }).byteLength : bytes.byteLength;
+  return renderBadge(gzip ? "gzip" : "minified", `${(size / 1024).toFixed(1)} KiB`);
 }
 
 // Approximate Verdana 11px advance widths; `textLength` makes the rendered text fit exactly.
@@ -241,7 +240,7 @@ function renameSourceMapReference(code, source, file) {
 
 /**
  * Copies the built browser bundles to `cdn/` under immutable versioned names, with source maps,
- * a `<module>.<version>.size.svg` badge, and an `<module>.<version>.integrity.json` file per module.
+ * minified and gzip size badges, and an `<module>.<version>.integrity.json` file per module.
  */
 export async function prepareCdn({
   version,
@@ -290,12 +289,9 @@ export async function prepareCdn({
     integrityFiles.set(integrityFile, integrityJson);
   }
 
-  for (const badge of getCdnBadges(version)) {
-    const bytes = await readFile(resolve(outputDirectory, badge.bundle));
-    await writeFile(
-      resolve(outputDirectory, badge.file),
-      renderBadge("size", getSizeBadgeMessage(bytes)),
-    );
+  for (const { file, bundle, gzip } of getCdnBadges(version)) {
+    const bytes = await readFile(resolve(outputDirectory, bundle));
+    await writeFile(resolve(outputDirectory, file), renderSizeBadge(bytes, gzip));
   }
 
   for (const [file, json] of integrityFiles) {
