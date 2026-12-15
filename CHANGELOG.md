@@ -70,6 +70,9 @@ All notable changes to this package are documented in this file.
   `expCfg.maxLogs`. Attach script metadata and application-supplied recent logs to exception logs
   and span events, bounded to 8 KiB UTF-8 per attachment. Redact credentials and selected parameters
   in script URLs; preserve application-provided attributes.
+- Add internal storage for future opt-in Azure Monitor offline delivery. It defaults to
+  `localStorage` with IndexedDB fallback and uses Application Insights JS retention and eviction
+  defaults. Exporter replay and public configuration are not included, and CDN bundles are unchanged.
 
 ## 0.1.0-beta.2 - 2026-11-05
 
