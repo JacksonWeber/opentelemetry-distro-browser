@@ -76,7 +76,7 @@ Do not pass the old ApplicationInsights-JS configuration object to the new initi
 | Exception context   | Opt-in `expCfg.inclScripts`, `expCfg.expLog` and `expCfg.maxLogs` attach script info and application callback logs to exception logs and span events. Each attachment is capped at 8 KiB UTF-8. Script URLs are redacted; log text is not. See [exception attachments](docs/configuration-reference.md#exception-attachments).                                            |
 | Loader              | Await `window.microsoftOpenTelemetry`. There is no `window.appInsights` object or `track*` queue.                                                                                                                                                                                                                                                                         |
 
-### Convert an Application Insights snippet (unreleased)
+### Convert an Application Insights snippet
 
 To try the distribution without changing your application's build, copy the **last settings
 object** from your existing loader into `settings.json`. Keep `cfg` nested. Use JSON with quoted
@@ -110,9 +110,8 @@ seconds. Without `--config`, the tool prints a complete `<script>` tag. Replace 
 `<head>` rather than running both. Await `window.microsoftOpenTelemetry` instead of calling
 `window.appInsights`. Migrate any [API calls](#api-replacements) separately.
 
-**Use matching bundle bytes.** The default URL and integrity hash target the version built
-here, not necessarily a published release. For an unreleased build, host the matching
-`cdn/opentelemetry-browser.<version>.min.js` yourself and supply its URL instead:
+The default CDN URL and integrity hash must match the bundle you built. To host the bundle
+yourself, deploy `cdn/opentelemetry-browser.<version>.min.js` and pass its URL with `--src`:
 
 ```sh
 node scripts/convert-appinsights-snippet.mjs settings.json --src /assets/opentelemetry-browser.min.js
