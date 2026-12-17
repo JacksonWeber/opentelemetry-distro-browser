@@ -42,6 +42,8 @@ All notable changes to this package are documented in this file.
 
 ### Added
 
+- Add a [local migration tool](APPINSIGHTS_MIGRATION.md#convert-an-application-insights-snippet-unreleased)
+  that converts common ApplicationInsights-JS snippet settings into loader JSON or a script tag.
 - Support startup-only Application Insights cookie naming through `namePrefix`,
   `userCookiePostfix` and `sessionCookiePostfix`, including the generated loader. Preserve
   existing `storage.namePrefix` behavior and reject mixed nonempty naming styles. Keep

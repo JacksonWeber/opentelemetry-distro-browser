@@ -339,6 +339,137 @@ test("the snippet pins only the default CDN URL to the prepared bytes unless ove
   }
 });
 
+async function convertSnippet(t, settings, ...args) {
+  const directory = await mkdtemp(resolve(tmpdir(), "otel-convert-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const input = resolve(directory, "settings.json");
+  await writeFile(input, JSON.stringify(settings));
+  return spawnSync(process.execPath, ["scripts/convert-appinsights-snippet.mjs", input, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+}
+
+const instrumentationKey = "00000000-0000-0000-0000-000000000000";
+const connectionString = `InstrumentationKey=${instrumentationKey};IngestionEndpoint=https://example.test`;
+
+test("converts the default Application Insights loader using the distribution CDN and integrity", async (t) => {
+  const result = await convertSnippet(t, {
+    src: "https://js.monitor.azure.com/scripts/b/ai.3.gbl.min.js",
+    crossOrigin: "anonymous",
+    cfg: { connectionString },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /cannot capture errors without/);
+  assert.doesNotMatch(result.stdout, /ai\.3\.gbl/);
+  const { getSdkLoaderScript } = await import("../../dist/esm/snippet.js");
+  const expected = getSdkLoaderScript({
+    connectionString,
+    loadDelay: 0,
+    cdnFallback: true,
+    reportLoadFailure: true,
+    instrumentationOptions: { errors: { enabled: false } },
+  });
+  assert.equal(result.stdout.trim(), `<script>\n${expected}\n</script>`);
+});
+
+test("preserves the nonce and requires matching integrity for a self-hosted SRI migration", async (t) => {
+  const settings = { cfg: { connectionString }, nt: "testNonce", sri: true };
+  const src = "/assets/opentelemetry-browser.min.js";
+  const missing = await convertSnippet(t, settings, "--src", src);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--integrity/);
+  assert.equal(missing.stdout, "");
+
+  const file = resolve(cdnDirectory, `opentelemetry-browser.${version}.min.js`);
+  const integrity = `sha384-${sha("sha384", await readFile(file))}`;
+  const result = await convertSnippet(t, settings, "--src", src, "--integrity", integrity);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^<script nonce="testNonce">/);
+  assert.ok(result.stdout.includes(`"src":"${src}"`));
+  assert.ok(result.stdout.includes(`"integrity":"${integrity}"`));
+  assert.ok(result.stdout.includes('"nt":"testNonce"'));
+});
+
+test("maps SDK and loader settings without losing explicit false, zero or cookie restrictions", async (t) => {
+  const result = await convertSnippet(
+    t,
+    {
+      ld: -1,
+      cr: false,
+      dle: true,
+      crossOrigin: "",
+      nt: "abc123",
+      pl: true,
+      pn: "appPolicy",
+      cfg: {
+        instrumentationKey,
+        samplingPercentage: 0,
+        disableFetchTracking: true,
+        disableAjaxTracking: false,
+        enableUnhandledPromiseRejectionTracking: true,
+        autoTrackPageVisitTime: true,
+        sessionRenewalMs: 1500,
+        sessionExpirationMs: 0,
+        onunloadDisableBeacon: false,
+        isStorageUseDisabled: true,
+        disableCookiesUsage: true,
+        cookieDomain: "example.test",
+        cookieCfg: { path: "/app", blockedCookies: ["ai_user"] },
+        namePrefix: "shop",
+      },
+    },
+    "--config",
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    connectionString: `InstrumentationKey=${instrumentationKey}`,
+    cdnFallback: false,
+    reportLoadFailure: false,
+    crossOrigin: "",
+    nonce: "abc123",
+    enableTrustedTypes: true,
+    trustedTypesPolicyName: "appPolicy",
+    samplingPercentage: 0,
+    instrumentationOptions: {
+      fetch: { enabled: false },
+      xhr: { enabled: true },
+      errors: { enabled: true },
+    },
+    pageView: { autoTrackPageVisitTime: true },
+    session: { inactivityTimeout: 1.5 },
+    azureMonitor: { disableBeacon: false },
+    storage: { enabled: false },
+    namePrefix: "shop",
+    cookieCfg: {
+      enabled: false,
+      domain: "example.test",
+      path: "/app",
+      blockedCookies: ["ai_user"],
+    },
+  });
+});
+
+test("does not emit a snippet for invalid or unsupported settings", async (t) => {
+  for (const [settings, message] of [
+    [{ cfg: { connectionString: "invalid" } }, /InstrumentationKey/],
+    [{ cfg: { connectionString, disableTelemetry: true } }, /cfg\.disableTelemetry/],
+    [{ cfg: { connectionString, disableFetchTracking: "false" } }, /cfg\.disableFetchTracking/],
+    [
+      { cfg: { connectionString, cookieCfg: { enabled: true }, disableCookiesUsage: true } },
+      /conflicting cookie/,
+    ],
+    [{ cfg: { connectionString }, nt: 'invalid"nonce' }, /base64 nonce/],
+    [{ cfg: { connectionString, samplingPercentage: 101 } }, /samplingPercentage/],
+  ]) {
+    const result = await convertSnippet(t, settings);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.equal(result.stdout, "");
+  }
+});
+
 test("the documented snippets match the generated loader", async () => {
   const { getSdkLoaderScript } = await import("../../dist/esm/snippet.js");
   const script = getSdkLoaderScript({

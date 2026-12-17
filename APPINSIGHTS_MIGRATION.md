@@ -76,6 +76,66 @@ Do not pass the old ApplicationInsights-JS configuration object to the new initi
 | Exception context   | Opt-in `expCfg.inclScripts`, `expCfg.expLog` and `expCfg.maxLogs` attach script info and application callback logs to exception logs and span events. Each attachment is capped at 8 KiB UTF-8. Script URLs are redacted; log text is not. See [exception attachments](docs/configuration-reference.md#exception-attachments).                                            |
 | Loader              | Await `window.microsoftOpenTelemetry`. There is no `window.appInsights` object or `track*` queue.                                                                                                                                                                                                                                                                         |
 
+### Convert an Application Insights snippet (unreleased)
+
+To try the distribution without changing your application's build, copy the **last settings
+object** from your existing loader into `settings.json`. Keep `cfg` nested. Use JSON with quoted
+keys, no comments and no JavaScript. Replace the example key with your connection string.
+
+```json
+{
+  "src": "https://js.monitor.azure.com/scripts/b/ai.3.gbl.min.js",
+  "crossOrigin": "anonymous",
+  "cfg": {
+    "connectionString": "InstrumentationKey=00000000-0000-0000-0000-000000000000",
+    "samplingPercentage": 25,
+    "disableAjaxTracking": true,
+    "sessionRenewalMs": 60000
+  }
+}
+```
+
+Run the [converter](scripts/convert-appinsights-snippet.mjs) locally from this repository with
+a [supported Node.js version](package.json). Build once with `npm ci` and `npm run build`.
+The tool reads data only. It does not run your old snippet or send settings to a service.
+
+```sh
+node scripts/convert-appinsights-snippet.mjs settings.json --config
+node scripts/convert-appinsights-snippet.mjs settings.json
+```
+
+`--config` prints the JSON for `getSdkLoaderScript()`. In this example, sampling stays at 25%,
+`instrumentationOptions.xhr.enabled` becomes `false` and `session.inactivityTimeout` becomes `60`
+seconds. Without `--config`, the tool prints a complete `<script>` tag. Replace the old loader in
+`<head>` rather than running both. Await `window.microsoftOpenTelemetry` instead of calling
+`window.appInsights`. Migrate any [API calls](#api-replacements) separately.
+
+**Use matching bundle bytes.** The default URL and integrity hash target the version built
+here, not necessarily a published release. For an unreleased build, host the matching
+`cdn/opentelemetry-browser.<version>.min.js` yourself and supply its URL instead:
+
+```sh
+node scripts/convert-appinsights-snippet.mjs settings.json --src /assets/opentelemetry-browser.min.js
+```
+
+| ApplicationInsights-JS input                                                     | Conversion                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cfg.connectionString`, `cfg.instrumentationKey`                                 | Use the connection string, including its endpoint. Only when absent, build one from the instrumentation key.                                                                                                                   |
+| `cfg.disableFetchTracking`, `cfg.disableAjaxTracking`                            | Invert into `instrumentationOptions.fetch.enabled` and `xhr.enabled`. Both default to on.                                                                                                                                      |
+| `cfg.disableExceptionTracking`, `cfg.enableUnhandledPromiseRejectionTracking`    | The loader collects errors and rejections together. Enable both only when rejections are explicitly enabled and exceptions are allowed. Warn and leave both off for errors alone.                                              |
+| `cfg.sessionRenewalMs`, `cfg.sessionExpirationMs`                                | Convert milliseconds to `session.inactivityTimeout` and `session.maxDuration` in seconds. Zero restores the default.                                                                                                           |
+| `cfg.onunloadDisableBeacon`, `cfg.autoTrackPageVisitTime`                        | Set `azureMonitor.disableBeacon` and `pageView.autoTrackPageVisitTime`. Initial and SPA page views remain on by default.                                                                                                       |
+| `cfg.isStorageUseDisabled`, `cfg.disableCookiesUsage`, `cfg.isCookieUseDisabled` | Invert into `storage.enabled` for Web Storage and `cookieCfg.enabled` for cookies. Conflicting cookie switches stop conversion.                                                                                                |
+| `cfg.cookieCfg`, `cfg.cookieDomain`, `cfg.cookiePath`                            | Keep [data-only cookie settings](docs/configuration-reference.md#cookie-configuration-and-controls). Nested domain and path take precedence. Keep the three [cookie naming](#cookie-naming-and-continuity) fields at the root. |
+| `src`, `name`, `crossOrigin`, `sri`                                              | Replace the old SDK URL and global name. Preserve `crossOrigin`. The default distribution URL always uses integrity. For `--src`, pass the matching `--integrity` hash, required if `sri` is true.                             |
+| `ld`, `cr`, `dle`                                                                | Delay by `ld` milliseconds (default `0`, negative means immediate), retry CDN hosts unless `cr` is false, and report load failures unless `dle` is true. Custom `--src` defaults to no retries.                                |
+| `nt`, `pl`, `pn`                                                                 | Set the nonce on both scripts, `enableTrustedTypes` and `trustedTypesPolicyName`. Generate a fresh nonce for every response. Never reuse a nonce from a static snippet.                                                        |
+
+Unsupported settings stop conversion instead of being silently dropped. Review those settings
+before proceeding, especially consent controls, custom endpoints, plugins, `onInit`, `ttp` and
+`useXhr: true`. See [loader options and CSP](docs/packaging.md#cdn-and-loader-snippet) and verify
+collection and storage behavior before cutover.
+
 ### Cookie naming and continuity
 
 With default names, initialization reuses valid ApplicationInsights-JS cookie IDs directly; it
