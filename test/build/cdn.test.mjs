@@ -374,6 +374,20 @@ test("converts the default Application Insights loader using the distribution CD
   assert.equal(result.stdout.trim(), `<script>\n${expected}\n</script>`);
 });
 
+test("rejects --integrity without --src even when the old snippet has a URL", async (t) => {
+  const settings = {
+    src: "https://js.monitor.azure.com/scripts/b/ai.3.gbl.min.js",
+    cfg: { connectionString },
+  };
+  const integrity = `sha384-${sha("sha384", "old bundle")}`;
+  for (const args of [[], ["--config"]]) {
+    const result = await convertSnippet(t, settings, "--integrity", integrity, ...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--integrity requires --src/);
+    assert.equal(result.stdout, "");
+  }
+});
+
 test("preserves the nonce and requires matching integrity for a self-hosted SRI migration", async (t) => {
   const settings = { cfg: { connectionString }, nt: "testNonce", sri: true };
   const src = "/assets/opentelemetry-browser.min.js";

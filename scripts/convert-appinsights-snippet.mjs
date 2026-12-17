@@ -128,6 +128,9 @@ function convert(snippet, { src, integrity }) {
   if (useXhr !== false)
     throw new TypeError("useXhr must be false or omitted. The loader uses fetch.");
   if (typeof sri !== "boolean") throw new TypeError("sri must be a boolean.");
+  if (integrity !== undefined && src === undefined) {
+    throw new TypeError("--integrity requires --src. The default CDN URL uses its built-in hash.");
+  }
   if (sri && src && !integrity) throw new TypeError("Pass --integrity with --src for sri.");
 
   const exceptions = invert(cfg.disableExceptionTracking, "cfg.disableExceptionTracking");
@@ -187,7 +190,7 @@ async function main() {
   });
   if (positionals.length !== 1) {
     throw new Error(
-      "Usage: node convert-appinsights-snippet.mjs settings.json [--config] [--src URL] [--integrity HASH]",
+      "Usage: node convert-appinsights-snippet.mjs settings.json [--config] [--src URL [--integrity HASH]]",
     );
   }
   const input = JSON.parse(await readFile(positionals[0], "utf8"));

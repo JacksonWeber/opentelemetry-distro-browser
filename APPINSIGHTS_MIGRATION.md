@@ -110,8 +110,9 @@ seconds. Without `--config`, the tool prints a complete `<script>` tag. Replace 
 `<head>` rather than running both. Await `window.microsoftOpenTelemetry` instead of calling
 `window.appInsights`. Migrate any [API calls](#api-replacements) separately.
 
-The default CDN URL and integrity hash must match the bundle you built. To host the bundle
-yourself, deploy `cdn/opentelemetry-browser.<version>.min.js` and pass its URL with `--src`:
+The default CDN URL uses the built-in integrity hash for that version. The converter accepts
+`--integrity` only with `--src`. To host the bundle yourself, deploy
+`cdn/opentelemetry-browser.<version>.min.js` and pass its URL with `--src`:
 
 ```sh
 node scripts/convert-appinsights-snippet.mjs settings.json --src /assets/opentelemetry-browser.min.js
