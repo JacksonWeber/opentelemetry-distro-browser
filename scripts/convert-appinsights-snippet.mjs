@@ -161,7 +161,8 @@ function convert(snippet, { src, integrity }) {
     nonce: snippet.nt,
     enableTrustedTypes: snippet.pl,
     trustedTypesPolicyName: snippet.pn,
-    samplingPercentage: cfg.samplingPercentage,
+    // The legacy sender defaults zero to 100%. The browser SDK samples nothing at zero.
+    samplingPercentage: cfg.samplingPercentage === 0 ? 100 : cfg.samplingPercentage,
     azureMonitor:
       cfg.onunloadDisableBeacon === undefined
         ? undefined

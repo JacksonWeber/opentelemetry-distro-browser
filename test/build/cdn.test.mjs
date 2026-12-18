@@ -406,7 +406,18 @@ test("preserves the nonce and requires matching integrity for a self-hosted SRI 
   assert.ok(result.stdout.includes('"nt":"testNonce"'));
 });
 
-test("maps SDK and loader settings without losing explicit false, zero or cookie restrictions", async (t) => {
+test("maps legacy zero sampling to 100% and preserves positive percentages in the loader", async (t) => {
+  for (const [samplingPercentage, expected] of [
+    [0, 100],
+    [0.5, 0.5],
+  ]) {
+    const result = await convertSnippet(t, { cfg: { connectionString, samplingPercentage } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`"samplingPercentage":${expected}`));
+  }
+});
+
+test("maps SDK and loader settings without losing explicit false or cookie restrictions", async (t) => {
   const result = await convertSnippet(
     t,
     {
@@ -445,7 +456,7 @@ test("maps SDK and loader settings without losing explicit false, zero or cookie
     nonce: "abc123",
     enableTrustedTypes: true,
     trustedTypesPolicyName: "appPolicy",
-    samplingPercentage: 0,
+    samplingPercentage: 100,
     instrumentationOptions: {
       fetch: { enabled: false },
       xhr: { enabled: true },
