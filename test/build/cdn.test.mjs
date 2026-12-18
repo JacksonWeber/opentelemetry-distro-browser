@@ -406,6 +406,44 @@ test("preserves the nonce and requires matching integrity for a self-hosted SRI 
   assert.ok(result.stdout.includes('"nt":"testNonce"'));
 });
 
+test("rejects malformed self-hosted integrity before emitting a snippet or config", async (t) => {
+  const valid = `sha384-${sha("sha384", "bundle")}`;
+  for (const [integrity, sri, args] of [
+    ["", true, []],
+    [" \t ", true, ["--config"]],
+    ["sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=", true, []],
+    ["sha384-YQ==", false, ["--config"]],
+    [`${valid}\u00a0${valid}`, true, []],
+  ]) {
+    const result = await convertSnippet(
+      t,
+      { cfg: { connectionString }, sri },
+      "--src",
+      "/bundle.js",
+      `--integrity=${integrity}`,
+      ...args,
+    );
+    assert.equal(result.status, 1, integrity);
+    assert.match(result.stderr, /--integrity must contain valid/);
+    assert.equal(result.stdout, "");
+  }
+});
+
+test("preserves a list of supported integrity hashes for a custom URL", async (t) => {
+  const integrity = `sha256-${sha("sha256", "bundle")} sha512-${sha("sha512", "bundle")}`;
+  const result = await convertSnippet(
+    t,
+    { cfg: { connectionString } },
+    "--src",
+    "/bundle.js",
+    "--integrity",
+    integrity,
+    "--config",
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).integrity, integrity);
+});
+
 test("maps legacy zero sampling to 100% and preserves positive percentages in the loader", async (t) => {
   for (const [samplingPercentage, expected] of [
     [0, 100],

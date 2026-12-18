@@ -92,6 +92,17 @@ function convertCookies(cfg) {
   return { ...cookieCfg, enabled, domain, path };
 }
 
+function validateIntegrity(integrity) {
+  const hashes = integrity.split(/[\t\n\f\r ]+/).filter(Boolean);
+  const sriHash =
+    /^(?:sha256-[A-Za-z0-9+/]{43}=?|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{86}(?:==)?)$/;
+  if (!hashes.length || !hashes.every((hash) => sriHash.test(hash))) {
+    throw new TypeError(
+      "--integrity must contain valid sha256, sha384, or sha512 SRI hashes for --src.",
+    );
+  }
+}
+
 function convert(snippet, { src, integrity }) {
   checkKeys(snippet, "", [
     "cfg",
@@ -137,7 +148,8 @@ function convert(snippet, { src, integrity }) {
   if (integrity !== undefined && src === undefined) {
     throw new TypeError("--integrity requires --src. The default CDN URL uses its built-in hash.");
   }
-  if (sri && src && !integrity) throw new TypeError("Pass --integrity with --src for sri.");
+  if (integrity !== undefined) validateIntegrity(integrity);
+  else if (sri && src !== undefined) throw new TypeError("Pass --integrity with --src for sri.");
 
   const exceptions = invert(cfg.disableExceptionTracking, "cfg.disableExceptionTracking");
   const { enableUnhandledPromiseRejectionTracking: rejections } = cfg;

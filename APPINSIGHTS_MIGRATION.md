@@ -111,7 +111,9 @@ seconds. Without `--config`, the tool prints a complete `<script>` tag. Replace 
 `window.appInsights`. Migrate any [API calls](#api-replacements) separately.
 
 The default CDN URL uses the built-in integrity hash for that version. The converter accepts
-`--integrity` only with `--src`. To host the bundle yourself, deploy
+`--integrity` only with `--src`. Pass a base64-encoded `sha256-`, `sha384-`, or `sha512-` hash of
+the exact bundle you serve. Multiple hashes can be separated by spaces. The converter checks
+the hash format, not the contents of the hosted file. To host the bundle yourself, deploy
 `cdn/opentelemetry-browser.<version>.min.js` and pass its URL with `--src`:
 
 ```sh
