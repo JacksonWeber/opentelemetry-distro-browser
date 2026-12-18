@@ -465,6 +465,35 @@ test("maps SDK and loader settings without losing explicit false, zero or cookie
   });
 });
 
+test("rejects connection strings that would fall back to another ingestion endpoint", async (t) => {
+  for (const [endpoint, ...args] of [
+    ["IngestionEndpoint=http://example.test"],
+    ["EndpointSuffix=example.test;INGESTIONENDPOINT=not-a-url", "--config"],
+    ["EndpointSuffix=example.test:invalid-port"],
+    ["Location=bad region;EndpointSuffix=example.test"],
+    ["EndpointSuffix="],
+  ]) {
+    const cfg = { connectionString: `InstrumentationKey=${instrumentationKey};${endpoint}` };
+    const result = await convertSnippet(t, { cfg }, ...args);
+    assert.equal(result.status, 1, endpoint);
+    assert.match(result.stderr, /ingestion endpoint/i);
+    assert.equal(result.stdout, "");
+  }
+});
+
+test("preserves supported ingestion endpoints without rewriting the connection string", async (t) => {
+  for (const endpoint of [
+    "IngestionEndpoint=http://localhost:4318/ingest",
+    "Location=usgovvirginia;EndpointSuffix=applicationinsights.azure.us",
+    "IngestionEndpoint=https://dc.services.visualstudio.com",
+  ]) {
+    const cfg = { connectionString: `InstrumentationKey=${instrumentationKey};${endpoint}` };
+    const result = await convertSnippet(t, { cfg }, "--config");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).connectionString, cfg.connectionString);
+  }
+});
+
 test("does not emit a snippet for invalid or unsupported settings", async (t) => {
   for (const [settings, message] of [
     [{ cfg: { connectionString: "invalid" } }, /InstrumentationKey/],

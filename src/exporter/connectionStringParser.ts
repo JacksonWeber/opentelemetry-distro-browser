@@ -51,7 +51,9 @@ function sanitizeEndpoint(endpoint: string | undefined): string | undefined {
   return undefined;
 }
 
-function parseFields(connectionString: string): ParsedConnectionString | undefined {
+export function parseConnectionStringFields(
+  connectionString: string,
+): ParsedConnectionString | undefined {
   const fields: ParsedConnectionString = {};
 
   for (const field of connectionString.split(";")) {
@@ -74,15 +76,30 @@ function parseFields(connectionString: string): ParsedConnectionString | undefin
   return fields;
 }
 
+function suffixEndpoint(fields: ParsedConnectionString): string {
+  return `https://${fields.location ? `${fields.location}.` : ""}dc.${fields.endpointsuffix}`;
+}
+
+/** Checks the requested destination without substituting a fallback for an invalid endpoint. */
+export function hasValidIngestionEndpoint(fields: ParsedConnectionString): boolean {
+  if (fields.ingestionendpoint !== undefined) {
+    return sanitizeEndpoint(fields.ingestionendpoint) !== undefined;
+  }
+  return (
+    fields.endpointsuffix === undefined ||
+    (fields.endpointsuffix !== "" && sanitizeEndpoint(suffixEndpoint(fields)) !== undefined)
+  );
+}
+
 export function parseConnectionString(connectionString: string): ResolvedConnectionString {
-  const fields = parseFields(connectionString);
+  const fields = parseConnectionStringFields(connectionString);
   if (!fields || Object.keys(fields).length === 0) {
     diag.error("Invalid connection string; telemetry may be lost");
     return { ingestionEndpoint: DEFAULT_INGESTION_ENDPOINT };
   }
 
   const fallbackIngestionEndpoint = fields.endpointsuffix
-    ? `https://${fields.location ? `${fields.location}.` : ""}dc.${fields.endpointsuffix}`
+    ? suffixEndpoint(fields)
     : DEFAULT_INGESTION_ENDPOINT;
 
   if (fields.authorization && fields.authorization.toLowerCase() !== "ikey") {

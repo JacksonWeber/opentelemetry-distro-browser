@@ -131,6 +131,10 @@ node scripts/convert-appinsights-snippet.mjs settings.json --src /assets/opentel
 | `ld`, `cr`, `dle`                                                                | Delay by `ld` milliseconds (default `0`, negative means immediate), retry CDN hosts unless `cr` is false, and report load failures unless `dle` is true. Custom `--src` defaults to no retries.                                |
 | `nt`, `pl`, `pn`                                                                 | Set the nonce on both scripts, `enableTrustedTypes` and `trustedTypesPolicyName`. Generate a fresh nonce for every response. Never reuse a nonce from a static snippet.                                                        |
 
+Conversion stops if the loader would fall back to a different ingestion endpoint. Check
+`IngestionEndpoint` or the URL derived from `EndpointSuffix` and `Location`. Use HTTPS except
+for HTTP on localhost or a loopback IP address.
+
 Unsupported settings stop conversion instead of being silently dropped. Review those settings
 before proceeding, especially consent controls, custom endpoints, plugins, `onInit`, `ttp` and
 `useXhr: true`. See [loader options and CSP](docs/packaging.md#cdn-and-loader-snippet) and verify

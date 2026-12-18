@@ -5,8 +5,9 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { getSdkLoaderScript } from "@microsoft/opentelemetry-browser/snippet";
 import {
+  hasValidIngestionEndpoint,
   isValidInstrumentationKey,
-  parseConnectionString,
+  parseConnectionStringFields,
 } from "../src/exporter/connectionStringParser.ts";
 
 function checkKeys(value, path, allowed) {
@@ -45,8 +46,13 @@ function seconds(ms, path) {
 
 function destination({ connectionString, instrumentationKey }) {
   if (typeof connectionString === "string") {
-    const parsed = parseConnectionString(connectionString);
-    if (parsed.instrumentationKey && isValidInstrumentationKey(parsed.instrumentationKey)) {
+    const fields = parseConnectionStringFields(connectionString);
+    if (fields?.instrumentationkey && isValidInstrumentationKey(fields.instrumentationkey)) {
+      if (!hasValidIngestionEndpoint(fields)) {
+        throw new TypeError(
+          "Invalid ingestion endpoint in cfg.connectionString. Check IngestionEndpoint, EndpointSuffix and Location. Use HTTPS or loopback HTTP.",
+        );
+      }
       return connectionString;
     }
   } else if (
